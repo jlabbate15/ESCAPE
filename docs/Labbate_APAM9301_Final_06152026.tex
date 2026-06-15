@@ -659,17 +659,30 @@ D = \Dped + D_{\mathrm{NEO}}(x)
 \end{equation}
 The turbulent pedestal transport incorporates Electron Temperature Gradient (ETG) scale anomalies and Kinetic Ballooning Mode (KBM) scale instabilities. The KBM term is driven by the total pressure gradient, $dp/dx$. Assuming quasineutrality such that the ion density $n_i \approx \ne$, the total pressure is $p = \ne T_e + n_i T_i \approx \ne (T_e + T_i)$. Following their known scalings, we define:
 \begin{equation}
-D_{\mathrm{ETG}} = \frac{C_{\mathrm{ETG}}(x)}{\ne}, \qquad D_{\mathrm{KBM}} = C_{\mathrm{KBM}}(x) \frac{dp}{dx}
+D_{\mathrm{ETG}} = \frac{C_{\mathrm{ETG}}(x)}{\ne}, \qquad D_{\mathrm{KBM}} = A_{KBM}+B_{\mathrm{KBM}} \frac{dp}{dx}
 \end{equation}
+where
+\begin{align}
+    A_{KBM} = -\alpha_{crit}G_{KBM},
+\end{align}
+\begin{align}
+    B_{KBM} = \alpha_{no~p'} G_{KBM},
+\end{align}
+\begin{align}
+    G_{KBM} = C_{KBM} \frac{\rho^2 c_s}{a},
+\end{align}
+\begin{align}
+    \alpha_{no~p'} = -\frac{2 \partial_\psi V}{(2\pi)^2}\mu_0\sqrt{\frac{V}{2\pi^2R_0}}.
+\end{align}
 Applying the product rule to the total pressure gradient yields:
 \begin{align}
-&D_{\mathrm{KBM}} = C_{\mathrm{KBM}}(x) \Big[ (T_e + T_i) \frac{d\ne}{dx} 
+&D_{\mathrm{KBM}} = A_{KBM}+B_{\mathrm{KBM}}(x) \Big[ (T_e + T_i) \frac{d\ne}{dx} 
 \notag \\ & + \ne \frac{d}{dx}(T_e + T_i) \Big]
 \end{align}
 where $T_e(x)$ and $T_i(x)$ are precomputed, known background temperature profiles. The total state-dependent diffusion coefficient becomes:
 \begin{widetext}
 \begin{equation}
-D\left(\ne, \frac{d\ne}{dx}\right) = \frac{C_{\mathrm{ETG}}(x)}{\ne} + C_{\mathrm{KBM}}(x) (T_e + T_i) \frac{d\ne}{dx} + C_{\mathrm{KBM}}(x) \ne \frac{d(T_e + T_i)}{dx} + D_{\mathrm{NEO}}(x)
+D\left(\ne, \frac{d\ne}{dx}\right) = \frac{C_{\mathrm{ETG}}(x)}{\ne} + A_{KBM} + B_{\mathrm{KBM}}(x) (T_e + T_i) \frac{d\ne}{dx} + B_{\mathrm{KBM}}(x) \ne \frac{d(T_e + T_i)}{dx} + D_{\mathrm{NEO}}(x)
 \end{equation}
 \end{widetext}
 
@@ -704,12 +717,218 @@ We invoke boundary constraints as specified in Sec. \ref{sec:domain}:
 Multiplying the expression by $-1$, bringing terms onto the left-hand side, and fully expanding the non-linear transport coefficient terms within the volume integral gives the final weak form residual equation. Find $\ne \in V$ such that for all $v_e \in V$:
 \begin{widetext}
 \begin{align}
-&\int_{\xin}^{0} \gradrsq \left[ \frac{C_{\mathrm{ETG}}(x)}{\ne} \frac{d\ne}{dx} + C_{\mathrm{KBM}}(x) (T_e + T_i) \left(\frac{d\ne}{dx}\right)^2 + C_{\mathrm{KBM}}(x) \ne \frac{d(T_e + T_i)}{dx} \frac{d\ne}{dx} + D_{\mathrm{NEO}}(x) \frac{d\ne}{dx} \right] v_e'  dx 
+&\int_{\xin}^{0} \gradrsq \left[ \frac{C_{\mathrm{ETG}}(x)}{\ne} \frac{d\ne}{dx} + A_{KBM}\frac{dn_e}{dx}+ B_{\mathrm{KBM}}(x) (T_e + T_i) \left(\frac{d\ne}{dx}\right)^2 + B_{\mathrm{KBM}}(x) \ne \frac{d(T_e + T_i)}{dx} \frac{d\ne}{dx} + D_{\mathrm{NEO}}(x) \frac{d\ne}{dx} \right] v_e'  dx 
 \notag \\ & - \int_{\xin}^{0} \ne\Si\bigl(\fsa{\nfc}+\fsa{\ncx}\bigr) v_e dx + \delta_{\mathrm{N}}\left. \gradrsq\right|_{x=\xin} \left. D \right|_{x=\xin} n'_{e,\mathrm{inner}}, v_e(\xin) = 0
 \end{align}
 \end{widetext}
 
 Note I am neglecting the neutral pressures here but I think in principle you could include them it might just be an awful differential equation.
+
+
+\subsection{Non-dimensionalization of Eq.~(A33)}
+\label{sec:nondim-A33}
+
+The strong and weak forms derived in App.~\ref{sec:ne-weak-total-pressure}
+couple quantities that span many orders of magnitude in SI units
+($\ne \!\sim\! 10^{19}$~m$^{-3}$, $\Si \!\sim\! 10^{-14}$~m$^{3}$/s,
+$T_{e}\!+\!T_{i} \!\sim\! 10^{-17}$~J, etc.).
+That dynamic range degrades the conditioning of the Newton/Picard
+linear solves currently used in \texttt{solver.py}. We rescale Eq.~(A33)
+onto $\mathcal{O}(1)$ quantities so that all dimensional information is
+absorbed into a small number of dimensionless coefficients.
+
+\subsubsection{Reference scales}
+
+Choose the following constant scales at solver setup:
+\begin{align}
+  L      &= |\xin|,
+  & n_{0}   &= n_{e,0},
+  \\
+  T_{0}    &= T_{e}(0) + T_{i}(0),
+  & S_{0}   &= \Si(0),
+  \\
+  D_{0}    &\;\;\text{(e.g. } D_{\mathrm{NEO}}(0)\text{)},
+  & g_{0}   &= \gradrsq\big|_{x=0},
+\end{align}
+i.e.\ a radial scale, an electron density, an electron-plus-ion temperature,
+an ionisation rate coefficient, a diffusion coefficient, and a metric factor,
+respectively. Each is a numerical constant evaluated at the separatrix.
+
+\subsubsection{Dimensionless variables}
+
+Define
+\begin{align}
+  \hat{x}        &= x/L,
+  & \hat{n}_{e}    &= \ne/n_{0},
+  \\
+  \hat{n}_{\mathrm{FC}}  &= \fsa{\nfc}/n_{0},
+  & \hat{n}_{\mathrm{CX}} &= \fsa{\ncx}/n_{0},
+  \\
+  \hat{T}(\hat{x}) &= \frac{T_{e} + T_{i}}{T_{0}},
+  & \hat{S}_{i}(\hat{x}) &= \Si/S_{0},
+  \\
+  \hat{S}_{\mathrm{CX}}(\hat{x}) &= \Scx/S_{0},
+  & \hat{g}(\hat{x})     &= \gradrsq/g_{0},
+\end{align}
+so that $\hat{x} \in [-1,0]$ and $\hat{n}_{e}(0) = 1$.
+The dimensionless transport coefficients are
+\begin{align}
+  \hat{D}_{\mathrm{NEO}}(\hat{x}) &= D_{\mathrm{NEO}}/D_{0},
+  &
+  \hat{C}_{\mathrm{ETG}}(\hat{x}) &= \frac{C_{\mathrm{ETG}}}{D_{0}\,n_{0}},
+  \\
+  \hat{A}_{\mathrm{KBM}}(\hat{x}) &= A_{\mathrm{KBM}}/D_{0},
+  &
+  \hat{B}_{\mathrm{KBM}}(\hat{x}) &= \frac{B_{\mathrm{KBM}}\,n_{0}\,T_{0}}{L\,D_{0}}.
+\end{align}
+The scaling of $\hat{C}_{\mathrm{ETG}}$ ensures
+$\hat{C}_{\mathrm{ETG}}/\hat{n}_{e}$ contributes to $\hat{D}$ at order
+unity, and the scaling of $\hat{B}_{\mathrm{KBM}}$ absorbs the $n_{0}\,T_{0}/L$
+that appears when $dp/dx$ is rescaled.
+
+\subsubsection{Dimensionless diffusion coefficient}
+
+Substituting into the diffusion definition (Eq.~A29) gives
+\begin{equation}
+  D\!\left(\ne,\,\dnexnow\right)
+  \;=\; D_{0}\,\hat{D}\!\left(\hat{n}_{e},\,\frac{d\hat{n}_{e}}{d\hat{x}}\right),
+\end{equation}
+\begin{widetext}
+\begin{align}
+  \hat{D}\!\left(\hat{n}_{e},\,\frac{d\hat{n}_{e}}{d\hat{x}}\right)
+  \;=\;&
+  \frac{\hat{C}_{\mathrm{ETG}}(\hat{x})}{\hat{n}_{e}}
+  \;+\; \hat{A}_{\mathrm{KBM}}(\hat{x})
+  \;+\; \hat{B}_{\mathrm{KBM}}(\hat{x})\,\hat{T}\,\frac{d\hat{n}_{e}}{d\hat{x}}
+  \notag \\
+  & \;+\; \hat{B}_{\mathrm{KBM}}(\hat{x})\,\hat{n}_{e}\,\frac{d\hat{T}}{d\hat{x}}
+  \;+\; \hat{D}_{\mathrm{NEO}}(\hat{x}).
+  \label{eq:hatD-A8}
+\end{align}
+\end{widetext}
+
+\subsubsection{Non-dimensional strong form}
+
+Using $d/dx = (1/L)\,d/d\hat{x}$ and $d\ne/dx = (n_{0}/L)\,d\hat{n}_{e}/d\hat{x}$
+in the strong form (Eq.~A30) gives
+\begin{widetext}
+\begin{equation}
+  \frac{d}{d\hat{x}}\!\left[\hat{g}\,\hat{D}\!\left(\hat{n}_{e},\,\frac{d\hat{n}_{e}}{d\hat{x}}\right)\,\frac{d\hat{n}_{e}}{d\hat{x}}\right]
+  \;=\;
+  -\,\Lambda\,\hat{n}_{e}\,\hat{S}_{i}\,\bigl(\hat{n}_{\mathrm{FC}} + \hat{n}_{\mathrm{CX}}\bigr),
+  \label{eq:strong-hat-A8}
+\end{equation}
+\end{widetext}
+with the single dimensionless coupling parameter
+\begin{equation}
+  \Lambda \;=\; \frac{n_{0}\,S_{0}\,L^{2}}{g_{0}\,D_{0}}
+       \;=\; \frac{L^{2}/(g_{0}\,D_{0})}{1/(n_{0}\,S_{0})}
+       \;=\; \frac{\tau_{\mathrm{diff}}}{\tau_{\mathrm{ion}}},
+  \label{eq:Lambda-A8}
+\end{equation}
+i.e.\ the ratio of the radial diffusive timescale
+$\tau_{\mathrm{diff}} = L^{2}/(g_{0}\,D_{0})$ to the ionisation timescale
+$\tau_{\mathrm{ion}} = 1/(n_{0}\,S_{0})$.
+
+\subsubsection{Non-dimensional weak form}
+
+Multiply Eq.~\eqref{eq:strong-hat-A8} by $v_{e} \in V$, integrate over
+$\hat{\Omega} = [-1,0]$, integrate by parts, and apply
+$v_{e}(0)=0$ and the inner-boundary treatment from
+App.~\ref{sec:ne-weak-total-pressure}.  The non-dimensional analogue of
+Eq.~(A33) is: find $\hat{n}_{e} \in V$ such that for all $v_{e} \in V$,
+\begin{widetext}
+\begin{align}
+  &\int_{-1}^{0}\!\hat{g}\!\left[
+       \frac{\hat{C}_{\mathrm{ETG}}}{\hat{n}_{e}}\frac{d\hat{n}_{e}}{d\hat{x}}
+       + \hat{A}_{\mathrm{KBM}}\frac{d\hat{n}_{e}}{d\hat{x}}
+       + \hat{B}_{\mathrm{KBM}}\,\hat{T}\!\left(\frac{d\hat{n}_{e}}{d\hat{x}}\right)^{\!2}
+       + \hat{B}_{\mathrm{KBM}}\,\hat{n}_{e}\,\frac{d\hat{T}}{d\hat{x}}\,\frac{d\hat{n}_{e}}{d\hat{x}}
+       + \hat{D}_{\mathrm{NEO}}\,\frac{d\hat{n}_{e}}{d\hat{x}}
+     \right]\!v_{e}'\,d\hat{x}
+  \notag \\
+  & \quad
+       -\int_{-1}^{0}\!\Lambda\,\hat{n}_{e}\,\hat{S}_{i}\,\bigl(\hat{n}_{\mathrm{FC}}+\hat{n}_{\mathrm{CX}}\bigr) v_{e}\,d\hat{x}
+       + \delta_{\mathrm{N}}\,\hat{g}(-1)\,\left.\hat{D}\right|_{\hat{x}=-1}\,\hat{n}'_{e,\mathrm{inner}}\,v_{e}(-1)
+  \;=\; 0,
+  \label{eq:weak-hat-A8}
+\end{align}
+\end{widetext}
+where the rescaled inner-boundary slope is
+\begin{equation}
+  \hat{n}'_{e,\mathrm{inner}}
+  \;=\; \frac{L\,n'_{e,\mathrm{inner}}}{n_{0}}.
+\end{equation}
+
+\subsubsection{Non-dimensional boundary conditions}
+
+The Dirichlet conditions at the separatrix become
+\begin{align}
+  \hat{n}_{e}(0)        &= 1,
+  \\
+  \hat{n}_{\mathrm{FC}}(0) &= \fsa{\nfc}_{0}/n_{0},
+  \\
+  \hat{n}_{\mathrm{CX}}(0) &= \fsa{\ncx}_{0}/n_{0},
+\end{align}
+and the inner-boundary alternatives become
+\begin{equation}
+  \hat{n}_{e}(-1) \;=\; n_{e,\mathrm{inner}}/n_{0}
+  \quad\text{(Dirichlet)}
+\end{equation}
+or
+\begin{equation}
+  \left.\frac{d\hat{n}_{e}}{d\hat{x}}\right|_{\hat{x}=-1}
+  \;=\; \hat{n}'_{e,\mathrm{inner}}
+  \quad\text{(Neumann)}.
+\end{equation}
+
+\subsubsection{Order-of-magnitude estimate of $\Lambda$}
+
+For typical DIII-D pedestal parameters,
+$L \!\sim\! 5\!\times\!10^{-2}$~m,
+$n_{0} \!\sim\! 5\!\times\!10^{19}$~m$^{-3}$,
+$T_{0} \!\sim\! 200$~eV $\!\approx\! 3.2\!\times\!10^{-17}$~J,
+$S_{0} \!\sim\! 3\!\times\!10^{-14}$~m$^{3}$/s,
+$D_{0} \!\sim\! 0.5$~m$^{2}$/s, and $g_{0} \!\sim\! \mathcal{O}(1)$.
+Then
+\begin{equation}
+  \Lambda
+  \;\approx\;
+  \frac{(5\!\times\!10^{19})(3\!\times\!10^{-14})(5\!\times\!10^{-2})^{2}}{(1)(0.5)}
+  \;\approx\; 7.5,
+\end{equation}
+so the diffusive and source terms in Eq.~\eqref{eq:strong-hat-A8} are
+balanced near order unity. The five contributions in
+Eq.~\eqref{eq:hatD-A8} all become $\mathcal{O}(1)$ by construction, which
+should improve the conditioning of the Newton Jacobian relative to the SI
+residual currently constructed in \texttt{\_build\_f1\_weak\_form}.
+
+\subsubsection{Implementation roadmap}
+
+Implementing Eqs.~\eqref{eq:strong-hat-A8}--\eqref{eq:weak-hat-A8} in
+\texttt{solver.py} requires:
+\begin{enumerate}
+  \item Rebuilding the Firedrake \texttt{IntervalMesh} on $[-1,0]$
+    (or, equivalently, storing $L$ and dividing every gradient by $L$
+    inside the residual).
+  \item Replacing each \texttt{Function} stored in \texttt{\_fd\_cache}
+    (\texttt{C\_ETG\_fd}, \texttt{D\_NEO\_fd}, \texttt{A\_KBM\_fd},
+    \texttt{B\_KBM\_fd}, \texttt{T\_tot\_fd}, \texttt{dT\_tot\_dx\_fd},
+    \texttt{Si\_fd}, \texttt{Scx\_fd}, \texttt{Vcx\_fd}, \texttt{g\_fd})
+    by its rescaled counterpart
+    ($\hat{C}_{\mathrm{ETG}}$, $\hat{D}_{\mathrm{NEO}}$, etc.).
+  \item Multiplying the source integrand in
+    \texttt{\_build\_f1\_weak\_form} by the constant $\Lambda$
+    of Eq.~\eqref{eq:Lambda-A8}.
+  \item Replacing the Dirichlet/Neumann boundary data in
+    \texttt{solve\_coupled} with the rescaled values
+    $\hat{n}_{e}(0)=1$, $\hat{n}_{e}(-1) = n_{e,\mathrm{inner}}/n_{0}$,
+    and $\hat{n}'_{e,\mathrm{inner}} = L\,n'_{e,\mathrm{inner}}/n_{0}$.
+  \item Recovering the SI solution at the end of \texttt{solve\_coupled}
+    via $\ne(x) = n_{0}\,\hat{n}_{e}(x/L)$ and analogous rescalings for
+    $\fsa{\nfc}$ and $\fsa{\ncx}$.
+\end{enumerate}
+
 
 \section{Variable identities}
 \label{app:Variables}
