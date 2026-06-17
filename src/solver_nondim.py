@@ -112,20 +112,14 @@ class saarelma_connor_nondim(saarelma_connor):
 
         Convention (see App.~A.8):
 
-            L  = |x_inner|             (m)
-            n0 = ne_x0                 (m^-3)
-            T0 = (T_e(0)+T_i(0)) * eV  (J)            -- separatrix value
-            S0 = S_i(0)                (m^3/s)        -- separatrix value
-            tau    = 1 / (n0 * S0)
-            [V]_0  = L / tau
-            [D]_0  = L^2 / tau
+            L  = |x_inner|              (m)
+            n0 = ne_x0                  (m^-3)         -- separatrix value
+            T0 = (T_e(0)+T_i(0)) * J/eV (J)            -- separatrix value
+            S0 = S_i(0)                 (m^3/s)        -- separatrix value
+            tau    = 1 / (n0 * S0)      (s)
+            [V]_0  = L / tau            (m/s)
+            [D]_0  = L^2 / tau          (m^2/s)
 
-        Both ``self.x_inner`` and the separatrix index ``-1`` of the
-        pressure / Te / S_i arrays must already be defined.  In
-        :meth:`solve_coupled` this is guaranteed by the prior call to
-        :meth:`_ensure_firedrake_coefficient_grids` and to
-        :meth:`find_inner_boundary` (or the user-supplied
-        ``psi_N_inner_boundary``).
         """
         if not hasattr(self, "x_inner") or self.x_inner is None:
             raise RuntimeError(
@@ -197,9 +191,12 @@ class saarelma_connor_nondim(saarelma_connor):
 
         Returns the SI value at L * hat_x_dofs (i.e. *no* rescaling).
         Callers rescale to hat-units as needed.
+
+        This basically just interpolates the SI array to the x_dofs grid.
+        Because x_dofs is the same size as hat_x_dofs, once you are on x_dofs you don't need to interpolate again.
         """
         x_si = self._from_hat_x(hat_x_dofs)
-        return np.interp(x_si, self.x_init, np.asarray(si_array_on_xinit))
+        return np.interp(x_si, self.x_init, np.asarray(si_array_on_xinit)) # interpolates x_init to x_dofs grid
 
     # ------------------------------------------------------------------
     # Mesh and frozen non-dim coefficient Functions
@@ -253,7 +250,7 @@ class saarelma_connor_nondim(saarelma_connor):
             return f
 
         # hat_g(hat_x) = <|grad r|^2>(L*hat_x)  -- already dimensionless
-        hat_g_arr = self._interp_si_to_hat(hat_x_dofs, self.gradr2_fsa)
+        hat_g_arr = self._interp_si_to_hat(hat_x_dofs, self.gradr2_fsa) # move gradr2_fsa to x_dofs grid
         hat_g_fd = _make_func(hat_g_arr, "hat_g")
 
         # hat_S_i(hat_x), hat_S_CX(hat_x): rate coefficients / S0
@@ -337,13 +334,14 @@ class saarelma_connor_nondim(saarelma_connor):
         x_si = self._from_hat_x(hat_x)              # m
         n_e_sorted = hat_n_e_sorted * self._n0_nd   # m^-3
         T_e_eV = np.interp(x_si, self.x_init, self.T_e_pres)        # eV
+        T_i_eV = np.interp(x_si, self.x_init, self.T_i_pres)        # eV
         self.T_e_xdofs = T_e_eV                                     # diagnostic
         G_KBM_grid = self.C_KBM * (self.c_s * self.rho_s ** 2) / self.a
         G_KBM = np.interp(x_si, self.x_init, G_KBM_grid)            # m^2/s
         alpha_nodp = np.interp(x_si, self.x_init, self._alpha_nodp_xinit)
 
-        # Connor-Hastie alpha = alpha_nodp * dp/dx (SI), as in solver.py.
-        _pres = n_e_sorted * T_e_eV * _EV2J            # Pa
+        # Connor-Hastie alpha = alpha_nodp * dp/dx (SI)
+        _pres = n_e_sorted * (T_e_eV + T_i_eV) * _EV2J # Pa, neglecting neutral pressures and assuming quasi-neutral plasma
         dpdx = np.gradient(_pres, x_si)                # Pa/m
         _alpha = alpha_nodp * dpdx                     # dimensionless
 
@@ -443,8 +441,8 @@ class saarelma_connor_nondim(saarelma_connor):
     # Driver
     # ------------------------------------------------------------------
 
-    def solve_coupled(self,
-                      x_res=200,
+    def solve_coupled_nondim(self,
+                      x_res=20,
                       fe_degree=2,
                       ne_inner_bc="neumann",
                       bc_origin="p-file",
@@ -511,9 +509,7 @@ class saarelma_connor_nondim(saarelma_connor):
         if self.psi_N_inner_boundary is None:
             self.find_inner_boundary()
         else:
-            self.x_inner = np.interp(
-                self.psi_N_inner_boundary, self.psi_N_pres, self.x_init,
-            )
+            self.x_inner = np.interp(self.psi_N_inner_boundary, self.psi_N_pres, self.x_init)
 
         # Read off ne(x_inner), dne/dx(x_inner) in SI -- same conventions
         # as solver.py.solve_coupled.
@@ -553,24 +549,6 @@ class saarelma_connor_nondim(saarelma_connor):
 
         # Compute reference scales now that x_inner / ne_x0 / etc. are known.
         self._set_nondim_scales(verbose=v)
-
-        # Rescale BC values into hat-units (App. A.8 Eq. (eq:hat-flux-A8) etc.)
-        hat_ne_x0      = 1.0
-        hat_ne_inner   = ne_inner_val   / self._n0_nd
-        hat_nFC_x0     = self.nFC_x0    / self._n0_nd
-        hat_nCX_x0     = self.nCX_x0    / self._n0_nd
-        hat_dne_dx_inner = self._L_nd * dne_dx_inner_val / self._n0_nd
-
-        if v:
-            print(f"[nondim] x_inner          = {self.x_inner:.4e} m")
-            print(f"[nondim] ne_inner_bc      = {ne_inner_bc!r}")
-            print(f"[nondim] ne(x_inner)      = {ne_inner_val:.3e} m^-3 ({bc_origin})")
-            print(f"[nondim] dne/dx(x_inner)  = {dne_dx_inner_val:.3e} m^-4 ({bc_origin})")
-            print(f"[nondim] hat_ne(0)        = {hat_ne_x0}")
-            print(f"[nondim] hat_ne(-1)       = {hat_ne_inner:.3e}")
-            print(f"[nondim] hat_nFC(0)       = {hat_nFC_x0:.3e}")
-            print(f"[nondim] hat_nCX(0)       = {hat_nCX_x0:.3e}")
-            print(f"[nondim] hat_dne/dxhat(-1)= {hat_dne_dx_inner:.3e}")
 
         # Mesh + frozen non-dim coefficient Functions on hat_x in [-1, 0].
         mesh, V, W, hat_x_dofs, hat_g_fd, hat_Si_fd, hat_Scx_fd, hat_Vcx_fd = (
@@ -641,6 +619,24 @@ class saarelma_connor_nondim(saarelma_connor):
         u.subfunctions[2].dat.data[:] = nCX_init / self._n0_nd
         u_prev.assign(u)
 
+        # Rescale BC values into hat-units (App. A.8 Eq. (eq:hat-flux-A8) etc.) using initial guesses to accommodate Dirichlet or Neumann boundary condition choice
+        hat_ne_x0      = 1.0
+        hat_ne_inner   = ne_init[0]   / self._n0_nd
+        hat_nFC_x0     = self.nFC_x0    / self._n0_nd
+        hat_nCX_x0     = self.nCX_x0    / self._n0_nd
+        hat_dne_dx_inner = self._L_nd * np.gradient(ne_init, x_dofs_si)[0] / self._n0_nd
+
+        if v:
+            print(f"[nondim] x_inner          = {self.x_inner:.4e} m")
+            print(f"[nondim] ne_inner_bc      = {ne_inner_bc!r}")
+            print(f"[nondim] ne(x_inner)      = {ne_inner_val:.3e} m^-3 ({bc_origin})")
+            print(f"[nondim] dne/dx(x_inner)  = {dne_dx_inner_val:.3e} m^-4 ({bc_origin})")
+            print(f"[nondim] hat_ne(0)        = {hat_ne_x0}")
+            print(f"[nondim] hat_ne(-1)       = {hat_ne_inner:.3e}")
+            print(f"[nondim] hat_nFC(0)       = {hat_nFC_x0:.3e}")
+            print(f"[nondim] hat_nCX(0)       = {hat_nCX_x0:.3e}")
+            print(f"[nondim] hat_dne/dxhat(-1)= {hat_dne_dx_inner:.3e}")
+
         # ------------------------------------------------------------------
         # KBM (frozen at the initial guess for the SNES solve, exactly as
         # in solver.py.solve_coupled).
@@ -670,8 +666,8 @@ class saarelma_connor_nondim(saarelma_connor):
         self._fd_cache["hat_D_KBM_fd"] = f
 
         # hat_T(hat_x) and d hat_T / d hat_x at mesh DOFs.
-        T_e_J = self.T_e_pres * _EV2J
-        T_i_J = self.T_i_pres * _EV2J
+        T_e_J = self.T_e_pres * _EV2J # J
+        T_i_J = self.T_i_pres * _EV2J # J
         hat_T_arr = (
             self._interp_si_to_hat(hat_x_dofs, T_e_J + T_i_J) / self._T0_nd
         )
