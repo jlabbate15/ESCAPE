@@ -24,7 +24,8 @@ def profiles_loop_solve(
     x_res = 40,
     P_tot_e = 5e6, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
     species = 'D',
-    Z_i = 1,
+    Z_i = 1, # ion charge
+    Z_eff = 1, # effective ion charge (includes inpurities)
     psi_N_inner = 0.85,
     ne_x0 = None,
     free_params = None,
@@ -138,7 +139,6 @@ def profiles_loop_solve(
     base_model = saarelma_connor_nondim(
             P_tot_e      = P_tot_e,
             species      = species,
-            Z_i          = Z_i,
             alpha_crit   = alpha_crit,
             C_KBM        = C_KBM,
             De_chie_etg  = De_chie_etg,
@@ -227,10 +227,10 @@ def profiles_loop_solve(
         if eped_iter == 0:
             pedestal_height_prev = 0.0
             pedestal_width_prev = 0.0
-            pedestal_height, pedestal_width, betan = base_model.feed_epednn(model=epednn_model, ne_ped=best_ne, x_ne=best_x, EPEDNN_core='pfile')    
+            pedestal_height, pedestal_width, betan = base_model.feed_epednn(model=epednn_model, ne_ped=best_ne, x_ne=best_x, EPEDNN_core='pfile', Z_eff=Z_eff)    
         else:
             pedestal_height_prev, pedestal_width_prev = pedestal_height, pedestal_width
-            pedestal_height, pedestal_width, betan = base_model.feed_epednn(model=epednn_model, ne_ped=best_ne, x_ne=best_x, psiN_Te=psi_N_Te_new, Te_prev=T_prof_keV * 1e3, EPEDNN_core=EPEDNN_core)
+            pedestal_height, pedestal_width, betan = base_model.feed_epednn(model=epednn_model, ne_ped=best_ne, x_ne=best_x, psiN_Te=psi_N_Te_new, Te_prev=T_prof_keV * 1e3, EPEDNN_core=EPEDNN_core, Z_eff=Z_eff)
         tanh_width_new = psi_to_x(1-pedestal_width) * -1 # will error if result if negative which should not happen
         print(f"Pedestal height: {pedestal_height} MPa, Pedestal width: {pedestal_width} (psi_N)")
 
@@ -346,7 +346,6 @@ def profiles_loop_solve(
             base_model = saarelma_connor_nondim( # reset base_model to the new T_e profile and define new "p-file" profiles from the manual profiles
                 P_tot_e      = P_tot_e,
                 species      = species,
-                Z_i          = Z_i,
                 alpha_crit   = alpha_crit,
                 C_KBM        = C_KBM,
                 De_chie_etg  = De_chie_etg,
@@ -363,7 +362,6 @@ def profiles_loop_solve(
             base_model = saarelma_connor_nondim( # reset base_model to the new T_e profile and use the p-file n_e
                 P_tot_e      = P_tot_e,
                 species      = species,
-                Z_i          = Z_i,
                 alpha_crit   = alpha_crit,
                 C_KBM        = C_KBM,
                 De_chie_etg  = De_chie_etg,
