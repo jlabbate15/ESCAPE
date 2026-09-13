@@ -14,15 +14,16 @@ import itertools
 
 
 # Output directory
-output_dir = 'ARC_workflow'
+output_dir = 'ARC_workflow_noKBM'
 Path(output_dir).mkdir(parents=True, exist_ok=True)
 
 # Free parameters
-alpha_crits = np.array([0.01,2,10])
-nFC_x0s = np.logspace(14.5, 16.5, 4)
-C_KBMs = np.linspace(0.1, 1, 3)
-De_chie_etgs = np.linspace(0.1, 1, 3)
-ncx_x0_ratios = np.array([0.1, 1.0, 10.0, 20.0])
+N = 3
+alpha_crits = np.logspace(-1, 1, 1)
+C_KBMs = np.array([0.0])
+De_chie_etgs = np.logspace(-1, 0, N)
+nFC_x0s = np.logspace(14.5, 16.5, N)
+ncx_x0_ratios = np.array([0.1,1,10,20])
 
 # geqdsk
 mhd_fp = '../geqdsk-ARCv3a'
@@ -83,30 +84,18 @@ manual_profs = {
 
 
 # Parameters for ESCAPE #
-verbose = True
-verbose_sc = True
-
-# Scan parameters
 x_res = 50
-free_params = {
-    'alpha_crit': 10,
-    'C_KBM': 0.1,
-    'De_chie_etg': 1,
-    'nFC_x0': 1e15,
-    'ncx_x0_ratio': 17.8
-}
 epednn_model = 'EPED1' # 'EPED1' or 'EPED_SPARC'
 eped_tol_max = 1e-5
 eped_iter_max = 5
-EPEDNN_core = 'previous T, stiched ne'
+EPEDNN_core = 'stiff T_e and n_e'
 kbm_treatment = "picard"
 kbm_gate_eps = 0.1
 picard_gate_mode = "average"
 picard_max_it = 50
 picard_rtol = 1e-8
 picard_relax = 1.0
-
-verbose_EPEDNNloop = True
+verbose_EPEDNNloop = False
 verbose_sc = False
 
 out_dir_ref = Path(output_dir)
