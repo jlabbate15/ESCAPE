@@ -18,7 +18,7 @@ for sc_model in "${sc_models[@]}"; do
         --output="${name}_%j.out" \
         --error="${name}_%j.err" \
         --export=ALL,SC_MODEL="${sc_model}",SC_IMPLEMENTATION="${sc_implementation}",NE_GRAD_BC_LOC="${ne_grad_bc_loc}" \
-        scan_SCfp_ESCAPE.slurm
+        scan_SCfp_ESCAPE_DIIID.slurm
     done
   done
 done
