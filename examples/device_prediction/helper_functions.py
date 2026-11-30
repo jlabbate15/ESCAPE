@@ -14,7 +14,6 @@ if tokamaker_python_path is not None:
     sys.path.append(os.path.join(tokamaker_python_path,'python'))
 from OpenFUSIONToolkit import OFT_env
 from OpenFUSIONToolkit.TokaMaker import TokaMaker
-from OpenFUSIONToolkit.TokaMaker.meshing import load_gs_mesh
 from OpenFUSIONToolkit.TokaMaker.util import create_isoflux, read_eqdsk
 
 
