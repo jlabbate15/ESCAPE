@@ -1,14 +1,20 @@
-# Loop between EPEDNN and coupled version of Saarelma-Connor model to find self-consistent pedestal
 from pathlib import Path
-import matplotlib.pyplot as plt
 import numpy as np
 import shutil
-from matplotlib.colors import LinearSegmentedColormap
 from scipy.interpolate import interp1d
 
 from escape.ESCAPE.ESCAPE_api import ESCAPE
-from escape.helpers.ped_width_proxy import ped_width, ped_top_width, check_top_method
+from escape.helpers.ped_width_proxy import ped_top_width, check_top_method
 from escape.helpers.elmfree_scalings import elmfree_scaling
+
+
+SC_PARAM_DEFAULTS = {
+    'psi_N_inner_boundary': 0.85,
+    'nFC_threshold': None,
+    'nCX_threshold': None,
+    'initial_guess': 'tanh',
+    'x_method': 'radas',
+}
 
 def ESCAPE_solve(
     sc_params,
@@ -82,6 +88,7 @@ def ESCAPE_solve(
         dict) are shared with the running solve, so a callback that keeps
         values must copy them.
     """
+    sc_params = {**SC_PARAM_DEFAULTS, **sc_params}  # caller's keys override defaults
     check_top_method(ped_width_method) # fail before the setup, not on the first EPEDNN call
 
     state = ESCAPE(
@@ -292,7 +299,7 @@ def ESCAPE_solve(
         sol['implementation'] = res['implementation']
         sol['diagnostics'] = res['diagnostics']
         if out_dir is not None:
-            np.save(f'{out_dir_p}/ne_and_Te_iter_{ESCAPE_iter}.npy', sol, allow_pickle=True)
+            np.save(f'{out_dir_p}/ESCAPE_iter_{ESCAPE_iter}.npy', sol, allow_pickle=True)
         if on_iteration is not None:
             on_iteration(ESCAPE_iter, {**sol, 'betan': betan, 'T_e_pres': T_e_pres})
 

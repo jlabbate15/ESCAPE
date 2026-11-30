@@ -28,27 +28,9 @@ class SaarelmaConnorBase:
     Description
     ----------
     Creates instance of a tokamak pedestal configuration that the Saarelma-Connor (S. Saarelma et al 2024 Nucl. Fusion 64 076025) model can be applied to
-    Dependencies:
-    - juliacall (install with pip install juliacall) for EPEDNN interfacing
-    - EPEDNN (install by git clone)
-    - OpenFUSIONToolkit -> TokaMaker
 
     Uses COCOS 7 coordinate convention (same as TokaMaker) as defined by https://crppwww.epfl.ch/~sauter/cocos/Sauter_COCOS_Tokamak_Coordinate_Conventions.pdf
 
-    Parameters
-    ----------
-    psi_N_inner_boundary : float
-        psi_N to choose the inner boundary boundary condition. If None, inner boundary is chosen based on nFC_threshold and nCX_threshold.
-    nFC_threshold : float or None
-        Fraction of the separatrix FC neutral density (nFC_x0) below which the
-        inner boundary is placed.  Default 0.01 (1 %).  Set to None to disable. Not used if psi_N_inner_boundary!=None
-    nCX_threshold : float or None
-        Fraction of the peak estimated CX neutral density below which the inner
-        boundary is placed.  Default 0.01 (1 %).  Set to None to disable. Not used if psi_N_inner_boundary!=None
-    initial_guess : string
-        Initial guess for the electron density profile, currently supporting: pfile
-    verbose : bool
-        True if verbose output is desired, False if verbose output is not desired
     """
     def init_saarelmaconnor(
         self,
@@ -60,7 +42,6 @@ class SaarelmaConnorBase:
         nCX_threshold = params['nCX_threshold'] # fraction of nCX at the separatrix below which the inner boundary is placed (None to disable)
         initial_guess = params['initial_guess'] # initial guess for the electron density profile
         x_method = params['x_method'] # method to use for the cross-section rates, currently supporting: 'adas', 'radas'
-        verbose = params['verbose']
 
         self.initial_guess = initial_guess
 
