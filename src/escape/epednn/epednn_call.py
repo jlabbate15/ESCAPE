@@ -19,13 +19,17 @@ def load_epednn_model(model='EPED1'):
     The model object that feed_epednn uses as self.epednn_model.
     """
     if model == 'EPED1':
-        # Requires dependency "juliacall" to translate Python inputs to FUSE EPED.jl
-        # Requires dependency EPEDNN
-
+        # Julia EPEDNN.jl, called through juliacall. Setup for a new user:
+        #     git submodule update --init dependencies/EPEDNN.jl
+        #     pip install -e ".[eped1]"      # installs juliacall + juliapkg
+        # The first call downloads Julia (if needed) and EPEDNN's Julia
+        # dependencies into an environment juliapkg keeps inside the Python
+        # environment, so no Julia install or Project.toml is needed. If the
+        # registry download fails (e.g. offline), clone it by hand:
+        #     git clone --depth 1 https://github.com/JuliaRegistries/General.git ~/.julia/registries/General
         import juliapkg
 
-        # 1. Tell juliapkg to add your local EPEDNN package in development mode.
-        # This registers it with the isolated Julia environment PythonCall uses.
+        # Register the EPEDNN.jl submodule (dev mode, so local edits are picked up)
         epednn_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), # ESCAPE root (src/escape/epednn/..)
             "dependencies",
@@ -42,63 +46,13 @@ def load_epednn_model(model='EPED1'):
             path=epednn_path,
             dev=True,
         )
+        juliapkg.resolve() # install Julia and EPEDNN's dependencies if missing
 
-        # 2. Resolve and instantiate. THIS is what fixes your missing dependency error!
-        juliapkg.resolve()
-
-        # 3. Now that the environment is set up, load juliacall and your package
         from juliacall import Main as jl
         jl.seval('using EPEDNN')
 
-        # from juliacall import Main as jl
-
-        # 1. Load the Julia EPEDNN module (Assuming EPEDNN is already installed in your Julia environment)
-        '''
-            # To install EPEDNN, run the following command in your terminal:
-            conda activate sc_ped
-            cd /Users/nelsonlab/codes/saarelma-conner-ped
-            julia
-
-            # if you need to install julia, run the following command in your terminal:
-            curl -fsSL https://install.julialang.org | sh
-            # then restart terminal
-            julia --version
-            # if this doesn't work, you could try the following although I did not verify this works:
-            echo 'export PATH="$HOME/.juliaup/bin:$PATH"' >> ~/.zshrc
-            source ~/.zshrc
-            julia --version
-
-            # Then in Julia:
-            using Pkg
-            Pkg.activate(".")  # optional but recommended: use this repo as the active Julia project
-            Pkg.develop(path="dependencies/EPEDNN.jl")
-            Pkg.instantiate()
-
-            #Then in Julia: 
-            using EPEDNN
-
-
-            Make sure that EPEDNN submodule is installed, the General Julia package registry is installed, and juliacall and juliapkg are installed.
-            The following commands may help:
-
-            pip install juliapkg
-            git submodule update --init dependencies/EPEDNN.jl
-            # Only needed if juliapkg fails on registry download:
-            git clone --depth 1 https://github.com/JuliaRegistries/General.git \
-            ~/.julia/registries/General
-            pip install juliacall
-        '''
-        # you can run Julia commands in Python using jl.seval('command')
-        # jl.seval('using Pkg')
-        # jl.seval('Pkg.activate(".")  # optional but recommended: use this repo as the active Julia project')
-        # jl.seval('Pkg.develop(path="/Users/nelsonlab/codes/saarelma-conner-ped/dependencies/EPEDNN.jl")')
-        # jl.seval('Pkg.instantiate()')
-        # jl.seval('using EPEDNN')
-
-        # 2. Load the pre-trained EPED neural network model
-        # This mimics the EPEDNN.loadmodelonce("EPED1NNmodel.bson") step
-        model_filename = "EPED1NNmodel.bson" 
-        return jl.EPEDNN.loadmodelonce(model_filename)
+        # Load the pre-trained EPED1 neural network (EPEDNN.loadmodelonce)
+        return jl.EPEDNN.loadmodelonce("EPED1NNmodel.bson")
     elif model in ('EPED_SPARC', 'EPED_SCOPING'):
         # Vendored package lives at dependencies/epednn_mit/src/epednn_mit/;
         # it is not installed into the env by default, so put src/ on sys.path.
