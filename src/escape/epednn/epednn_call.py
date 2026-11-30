@@ -4,6 +4,13 @@ from scipy.integrate import simpson
 from scipy import constants
 import os
 
+# EPEDNN.jl (EPED1 model). It is not in Julia's General registry, so juliapkg
+# installs it from GitHub, pinned to this commit. To move to a newer EPEDNN.jl,
+# change EPEDNN_REV to that commit hash (or a tag such as "v1.0.8").
+EPEDNN_UUID = "e64856f0-3bb8-4376-b4b7-c03396503991"
+EPEDNN_URL = "https://github.com/ProjectTorreyPines/EPEDNN.jl.git"
+EPEDNN_REV = "98351611d7ae2629fdef1e95b63ecad7824a8096"
+
 
 def load_epednn_model(model='EPED1'):
     """Load an EPEDNN model and return it.
@@ -20,31 +27,19 @@ def load_epednn_model(model='EPED1'):
     """
     if model == 'EPED1':
         # Julia EPEDNN.jl, called through juliacall. Setup for a new user:
-        #     git submodule update --init dependencies/EPEDNN.jl
         #     pip install -e ".[eped1]"      # installs juliacall + juliapkg
-        # The first call downloads Julia (if needed) and EPEDNN's Julia
+        # The first call downloads Julia (if needed), EPEDNN.jl and its Julia
         # dependencies into an environment juliapkg keeps inside the Python
         # environment, so no Julia install or Project.toml is needed. If the
         # registry download fails (e.g. offline), clone it by hand:
         #     git clone --depth 1 https://github.com/JuliaRegistries/General.git ~/.julia/registries/General
         import juliapkg
 
-        # Register the EPEDNN.jl submodule (dev mode, so local edits are picked up)
-        epednn_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), # ESCAPE root (src/escape/epednn/..)
-            "dependencies",
-            "EPEDNN.jl",
-        )
-        if not os.path.isdir(epednn_path):
-            raise FileNotFoundError(
-                f"EPEDNN.jl not found at {epednn_path}. "
-                "Initialize it with: git submodule update --init dependencies/EPEDNN.jl"
-            )
         juliapkg.add(
             "EPEDNN",
-            uuid="e64856f0-3bb8-4376-b4b7-c03396503991",
-            path=epednn_path,
-            dev=True,
+            uuid=EPEDNN_UUID,
+            url=EPEDNN_URL,
+            rev=EPEDNN_REV,
         )
         juliapkg.resolve() # install Julia and EPEDNN's dependencies if missing
 

@@ -1,6 +1,3 @@
-[submodule "dependencies/EPEDNN.jl"]
-	path = dependencies/EPEDNN.jl
-	url = https://github.com/ProjectTorreyPines/EPEDNN.jl.git
 [submodule "dependencies/epednn_mit"]
 	path = dependencies/epednn_mit
 	url = https://github.com/aaronkho/epednn_mit.git

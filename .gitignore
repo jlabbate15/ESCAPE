@@ -56,3 +56,6 @@ venv.bak/
 
 # Ruff stuff:
 .ruff_cache/
+
+# macOS Finder metadata
+.DS_Store

@@ -3,8 +3,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 # Install from the repository root with:  pip install -e .
-# Only editable installs are supported: ESCAPE finds dependencies/EPEDNN.jl and
-# dependencies/epednn_mit relative to its source files.
+# Only editable installs are supported: ESCAPE finds dependencies/epednn_mit
+# relative to its source files.
 #
 # Install these separately when you need them:
 #   firedrake          - 3D model, or implementation='firedrake'
