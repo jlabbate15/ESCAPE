@@ -13,6 +13,8 @@ Installation (Python >= 3.11)
     cd ESCAPE
     pip install -e .              # escape + numpy, scipy, matplotlib
     pip install -e ".[eped1]"     # also juliacall + juliapkg, for epednn_model='EPED1'
+    pip install -e ".[oft]"       # also OpenFUSIONToolkit, for g-file loading in escape.helpers
+    pip install -e ".[eped1,oft]" # both
 
 Only editable (-e) installs are supported: ESCAPE finds dependencies/EPEDNN.jl and
 dependencies/epednn_mit relative to its source files. Then import with, e.g.:
@@ -22,5 +24,6 @@ Install separately when needed:
 - Firedrake 2026.4.1             - 3D model, or implementation='firedrake'
 - tensorflow                     - epednn_model='EPED_SPARC' or 'EPED_SCOPING' (dependencies/epednn_mit;
                                    the scoping model is on its 'scoping_model' branch)
-- OpenFUSIONToolkit (needs HDF5) - g-file loading in escape.helpers
+- OpenFUSIONToolkit              - g-file loading in escape.helpers (or use the [oft] extra above;
+                                   PyPI wheels exist for macOS arm64/x86_64 and Linux)
 - omfit-classes, uncertainties   - profile loading in escape.helpers

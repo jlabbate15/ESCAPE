@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 # Install these separately when you need them:
 #   firedrake          - 3D model, or implementation='firedrake'
 #   epednn_mit         - EPED_SPARC (dependencies/epednn_mit)
-#   OpenFUSIONToolkit  - escape.helpers g-file loading
+#   OpenFUSIONToolkit  - escape.helpers g-file loading (or: pip install -e ".[oft]")
 #   omfit_classes      - escape.helpers profile loading
 
 [project]
@@ -26,6 +26,7 @@ dependencies = [
 
 [project.optional-dependencies]
 eped1 = ["juliacall", "juliapkg"]
+oft = ["OpenFUSIONToolkit"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
