@@ -69,7 +69,7 @@ def ESCAPE_solve(
         the corner of the two-line fit. See ped_top_width.
     out_dir : str or None
         Path to directory to save successful solutions from the Saarelma-Connor model.
-        The directory is emptied first, then gets one ne_and_Te_iter_{k}.npy file
+        The directory is emptied first, then gets one ESCAPE_iter_{k}.npy file
         per ESCAPE iteration. With None, no directory is made or emptied and no
         iteration file is saved.
     epednn_model : object or None

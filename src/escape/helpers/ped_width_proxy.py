@@ -437,7 +437,7 @@ def plot_ped_width(x, n, ax=None, res=None, method=DEFAULT_METHOD):
 if __name__ == '__main__':
     import argparse
     p = argparse.ArgumentParser(description="Pedestal width of a saved SC density profile "
-                                            "(ne_and_Te_iter_*.npy).")
+                                            "(ESCAPE_iter_*.npy).")
     p.add_argument('npy')
     p.add_argument('--coord', choices=['psi_N', 'x'], default='psi_N')
     p.add_argument('--method', default=DEFAULT_METHOD,
