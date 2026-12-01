@@ -9,6 +9,10 @@ tests/multi_equilibria/scan_results*/**/*.txt
 
 # Example output directories
 examples/device_prediction/DIII-D/outputs/
+examples/device_prediction/DIII-D/scans/plot_densfp_compare.ipynb
+examples/device_prediction/DIII-D/scans/plot_ESCAPE_modes.ipynb
+examples/device_prediction/DIII-D/scans/plot_scan_SCfp_ESCAPE_profiles.ipynb
+examples/device_prediction/DIII-D/scans/plot_scan_SCfp_ESCAPE.ipynb
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
