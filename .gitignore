@@ -7,9 +7,6 @@ tests/multi_equilibria/scan_results*/**/*.txt
 *.geqdsk
 *.npy
 
-# Local data directories
-examples/device_prediction/Yinsen_Maritime/
-
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
