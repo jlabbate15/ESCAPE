@@ -47,7 +47,6 @@ Z_eff = 1.52 # https://www.cambridge.org/core/journals/journal-of-plasma-physics
 Z_i = 1
 
 # Saarelma-Connor initialization parameters
-ne_grad_bc_loc = os.environ.get('NE_GRAD_BC_LOC', 'inner')
 sc_params = {
     'psi_N_inner_boundary': 0.85, # normalized poloidal flux at the inner boundary (boundary condition); overridden by find_inner_boundary if nFC_threshold or nCX_threshold is set
     'model': '1D',
