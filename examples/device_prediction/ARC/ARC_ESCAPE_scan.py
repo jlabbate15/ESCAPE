@@ -22,7 +22,7 @@ mhd_loc = 'eqdsk'
 kprof_loc = 'manual profs'
 
 # Output directory
-output_dir = 'output' # None for no output directory, otherwise specify a path
+output_dir = 'outputs/ARC_scan_test' # None for no output directory, otherwise specify a path
 if output_dir is not None:
     Path(output_dir).mkdir(parents=True, exist_ok=True)
 
@@ -55,10 +55,12 @@ sc_params = {
 }
 
 # Saarelma-Connor free parameters
-nFC_x0s = np.array([1e15, 1e16, 1e17])
-De_chie_etgs = np.array([0.001,0.01,0.1])
+nFC_x0s = np.array([1e15, 1e16])
+De_chie_etgs = np.array([0.001,0.01])
 if sc_params['model'] == '3D':
     ncx_x0_ratios = np.array([15])
+else:
+    ncx_x0_ratios = np.array([1.0]) # Placeholder value, will be ignored if not 3D
 C_KBMs = np.array([0.0]) # likely unused, but left here for reference
 alpha_crits = np.array([0.01]) # likely unused, but left here for reference
 
@@ -214,9 +216,9 @@ def plot_equil_boundary(eq, title=None):
 fig2, ax2 = plot_equil_boundary(equil_params, title=Path(mhd_fp).name)
 
 if output_dir is not None:
-    fig.savefig(Path(output_dir) / 'check_ne_profile.png', dpi=150, bbox_inches='tight')
-    fig1.savefig(Path(output_dir) / 'check_Te_profile.png', dpi=150, bbox_inches='tight')
-    fig2.savefig(Path(output_dir) / 'check_equil_boundary.png', dpi=150, bbox_inches='tight')
+    fig.savefig(Path(output_dir) / 'check_input_ne_profile.png', dpi=150, bbox_inches='tight')
+    fig1.savefig(Path(output_dir) / 'check_input_Te_profile.png', dpi=150, bbox_inches='tight')
+    fig2.savefig(Path(output_dir) / 'check_input_equil_boundary.png', dpi=150, bbox_inches='tight')
 
 # Close the check figures so they are never displayed
 plt.close(fig)
@@ -240,7 +242,7 @@ for combo in itertools.product(alpha_crits, C_KBMs, De_chie_etgs, nFC_x0s, ncx_x
     sc_params['free_params'] = free_params
 
     if output_dir is not None:
-        run_dir = f'{output_dir}/run_{i}'
+        run_dir = f'{output_dir}/run_{i+1}'
         Path(run_dir).mkdir(parents=True, exist_ok=False) # fail if the directory already exists to not overwrite previous runs
 
     try:
