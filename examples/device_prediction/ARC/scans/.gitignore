@@ -1,0 +1,5 @@
+plot_densfp_compare.ipynb
+plot_geqdsk_boundary.ipynb
+plot_workflow.ipynb
+scan_SCfp_ESCAPE_ARC.slurm
+submit_scan_ARC.sh
