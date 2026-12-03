@@ -127,6 +127,8 @@ def ESCAPE_solve(
     pedestal_height = None
     pedestal_width = None
     betan = -1 # initialize to -1 to indicate that betan is not yet calculated
+    psi_Te_in = np.asarray(state.psi_Te_eval, dtype=float).copy() # input T_e grid; the core keeps these points every iteration
+    n_Te_ped = int(sc_params.get('x_res', 200)) # pedestal T_e points = Saarelma-Connor solver resolution (200 is the 1D solvers' default)
 
     # psi_N <-> x map
     psi_N_pres = np.asarray(state.psi_N_pres, dtype=float)
@@ -191,7 +193,7 @@ def ESCAPE_solve(
         nFC_sol, nCX_sol = res['nFC'], res['nCX']
         T_e_pres, psi_N_pres = res['T_e_pres'], res['psi_N_pres']
         sol = {'x': x_sol, 'ne': ne_sol, 'nFC': nFC_sol, 'nCX': nCX_sol,
-               'T_e': T_e_pres, 'psi_N': psi_N_pres,'SOLVE_KW': sc_params}
+               'T_e_pres': T_e_pres, 'psi_N': psi_N_pres,'SOLVE_KW': sc_params}
 
         # Raise density core profile to match new density pedestal
         psi_N_core = np.linspace(0, state.psi_N_inner_boundary, 75)
@@ -256,7 +258,7 @@ def ESCAPE_solve(
             )
 
         # New temperature pedestal profiles
-        psi_tanh = np.linspace(psi_ped, 1.0, len(state.psi_Te_eval))
+        psi_tanh = np.linspace(psi_ped, 1.0, n_Te_ped)
         Te_tanh_eV = _eped1_tanh_Te(psi_tanh)
 
         # Extract state from previous iteration (or initialized state)
@@ -268,10 +270,12 @@ def ESCAPE_solve(
         Te_tanh_eV_ped = interp1d(psi_tanh, Te_tanh_eV / 1e3, kind='linear', bounds_error=False, fill_value='extrapolate')(psi_ped)
         T_e_offset = Te_tanh_eV_ped - Te_prev_keV_ped # ped - core at psi_ped
 
-        # Construct full (core+pedestal) temperature profile
-        keep = psi_prev < psi_ped
-        psi_N_Te_new = np.concatenate([psi_prev[keep], psi_tanh])
-        T_prof_keV = np.concatenate([Te_prev_keV[keep] + T_e_offset, Te_tanh_eV / 1e3])
+        # Construct full (core+pedestal) temperature profile: core on the input grid
+        # points below psi_ped, so the T_e grid does not grow from iteration to iteration
+        psi_core = psi_Te_in[psi_Te_in < psi_ped]
+        Te_core_keV = interp1d(psi_prev, Te_prev_keV, kind='linear', bounds_error=False, fill_value='extrapolate')(psi_core)
+        psi_N_Te_new = np.concatenate([psi_core, psi_tanh])
+        T_prof_keV = np.concatenate([Te_core_keV + T_e_offset, Te_tanh_eV / 1e3])
 
         # -- -- -- -- -- -- ELM-free SCALING -- -- -- -- -- --
         # Apply ELM-free regime scaling

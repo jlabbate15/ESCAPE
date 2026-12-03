@@ -88,7 +88,8 @@ class ESCAPE_state:
         self.set_kprof_params(kprof_params=kprof_params)
         
         # Calculate the magnetic field at each RZ grid point, sets self.B
-        self.calc_B(self.rgrid,self.zgrid)
+        R_grid, Z_grid = np.meshgrid(self.rgrid, self.zgrid)
+        self.B, _ = self.calc_B(R_grid, Z_grid)
 
         # calculate the flux surface-averaged |grad(r)| and |grad(r)|^2 and some other quantities like r_psi (outboard midplane minor radius for each flux surface)
         self.calc_gradr() # only a function of geometry
@@ -475,8 +476,8 @@ class ESCAPE_state:
         B_Z = (1 / ((2*np.pi)**e_Bp)) * -dpsi_dR / R_eval_arr # Z component of the magnetic field
         B_phi = (F_interp(psi) / R_eval_arr) # T, toroidal magnetic field
 
-        self.B = np.sqrt(B_R**2 + B_Z**2 + B_phi**2) # T, total magnetic field at each R_eval, Z_eval
-        return self.B, [B_R, B_Z, B_phi]
+        B = np.sqrt(B_R**2 + B_Z**2 + B_phi**2) # T, total magnetic field at each R_eval, Z_eval
+        return B, [B_R, B_Z, B_phi]
 
     def set_equil_params(self,eq,mode='psin2D'):
         self.eq = eq
@@ -530,7 +531,7 @@ class ESCAPE_state:
             self.Ip = self.eq['ip'] # MA, Plasma current
             self.psi_pres = np.linspace(self.eq['psimag'], self.eq['psibry'], len(self.eq['pres']))[1:]
             self.psi_N_pres = (self.psi_pres - self.eq['psimag']) / (self.eq['psibry'] - self.eq['psimag'])
-            # self.pres_gfile = self.eq['pres'][1:] # pressure is NOT an input to this model but using this for plotting - want to use pfile pressure instead
+            # self.pres_gfile = self.eq['pres'][1:] # pressure is NOT an input to this model - use pfile pressure instead
 
         self.plasma_surface_area_and_volume()
 
