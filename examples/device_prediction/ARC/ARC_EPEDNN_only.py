@@ -6,6 +6,7 @@ import time
 
 from escape.ESCAPE.ESCAPE_api import ESCAPE
 from escape.helpers.parse_equil import mhd_load
+from escape.helpers.parse_prof import kprof_load, read_digitized_profile
 from escape.helpers.ped_width_proxy import ped_width
 
 
@@ -54,59 +55,19 @@ epednn_params = {
 
 
 # xxxxxxxxxxxxxxxxxxxxxx User input not needed below here xxxxxxxxxxxxxxxxxxxxxx
-# Load in profiles
-def load_digitized_profile(filepath):
-    """Load psi_N and profile data from a Web Plot Digitizer CSV export.
-
-    Parameters
-    ----------
-    filepath : str or Path
-        Path to an ARC_ne.csv / ARC_Te.csv file.
-
-    Returns
-    -------
-    psi_N : ndarray
-        Normalized poloidal flux, sorted ascending and clipped to [0, 1].
-    profile : ndarray
-        ne in 10^20 m^-3 or Te in keV, depending on the file.
-    """
-    data = np.loadtxt(filepath, delimiter=',')
-    psi_N, profile = data[:, 0], data[:, 1]
-
-    # Digitization noise can push the outermost point just past the separatrix
-    psi_N = np.clip(psi_N, 0.0, 1.0)
-
-    order = np.argsort(psi_N, kind='stable')
-    psi_N, profile = psi_N[order], profile[order]
-
-    # Clipping can collide two points at psi_N = 1; keep the outermost sample
-    unique = np.append(np.diff(psi_N) > 0, True)
-    return psi_N[unique], profile[unique]
-
-psi_N_ne, ne_ref = load_digitized_profile(ne_fp)   # 10^20 m^-3
-psi_N_Te, Te_ref = load_digitized_profile(Te_fp)   # keV
-
-kprof_params = {
-    'n_e': ne_ref * 1e20,   # 10^20 m^-3 -> m^-3
-    'T_e': Te_ref,          # keV
-    'psin_ne': psi_N_ne,
-    'psin_Te': psi_N_Te,
+# Load in profiles: n_e [m^-3], T_e [keV] on their psi_N grids
+psi_N_ne, ne_ref = read_digitized_profile(ne_fp)   # 10^20 m^-3
+psi_N_Te, Te_ref = read_digitized_profile(Te_fp)   # keV
+manual_profs = {
+    'ne': ne_ref * 1e20,   # 10^20 m^-3 -> m^-3
+    'psi_N_ne': psi_N_ne,
+    'Te': Te_ref,          # keV
+    'psi_N_Te': psi_N_Te,
 }
+kprof_params = kprof_load(kprof_loc=kprof_loc, manual_profs=manual_profs)
 
-# Load in equilibrium
-def load_equilibrium(mhd_fp, mhd_loc):
-    """Build the ESCAPE_state inputs for one g-file.
-
-    Returns
-    -------
-    equil_params : dict
-        read_eqdsk dictionary of the g-file (psirz, fpol, pres, ip, rzout, ...),
-        which is what ESCAPE_state.set_equil_params consumes.
-    """
-    equil_params = mhd_load(None, mhd_loc, mhd_fp)
-    return equil_params
-
-equil_params = load_equilibrium(mhd_fp, mhd_loc)
+# Load in equilibrium: read_eqdsk dictionary (psirz, fpol, pres, ip, rzout, ...)
+equil_params = mhd_load(None, mhd_loc, mhd_fp)
 
 # Save profiles and equilibrium to output directory as a check
 fig,ax = plt.subplots()

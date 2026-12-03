@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 from scipy.interpolate import interp1d
 
@@ -115,16 +117,16 @@ def OMFITnc_load(self, filename=None):
 def read_pfile(path):
     """Parse a pfile into {key: values, f'{key}_psi': psi_N} numpy arrays.
 
-    Each profile block starts with a '201 ...' header line naming the profile;
-    parsing stops at the '3 N Z A' impurity block.
+    Each profile block starts with a '<npts> psinorm <name> ...' header line;
+    parsing stops at the '<nspecies> N Z A' ion species block.
     """
     data = {}
     key = ''
     with open(path) as f:
         for line in f:
-            if '3 N Z A' in line:
+            if 'N Z A' in line:
                 break
-            if line.startswith('201'):
+            if 'psinorm' in line:
                 key = line.split()[2]
                 data[key] = np.array([])
                 data[f'{key}_psi'] = np.array([])
@@ -135,6 +137,168 @@ def read_pfile(path):
                 data[key] = np.append(data[key], dat)
                 data[f'{key}_psi'] = np.append(data[f'{key}_psi'], psi)
     return data
+
+
+def read_digitized_profile(path):
+    """Load psi_N and profile data from a Web Plot Digitizer CSV export.
+
+    Parameters
+    ----------
+    path : str or Path
+        Two-column CSV (psi_N, profile), e.g. ARC_ne.csv / ARC_Te.csv.
+
+    Returns
+    -------
+    psi_N : ndarray
+        Normalized poloidal flux, sorted ascending and clipped to [0, 1].
+    profile : ndarray
+        Profile values in the units of the file (e.g. 10^20 m^-3 or keV).
+    """
+    data = np.loadtxt(path, delimiter=',')
+    psi_N, profile = data[:, 0], data[:, 1]
+
+    # Digitization noise can push the outermost point just past the separatrix
+    psi_N = np.clip(psi_N, 0.0, 1.0)
+
+    order = np.argsort(psi_N, kind='stable')
+    psi_N, profile = psi_N[order], profile[order]
+
+    # Clipping can collide two points at psi_N = 1; keep the outermost sample
+    unique = np.append(np.diff(psi_N) > 0, True)
+    return psi_N[unique], profile[unique]
+
+
+def read_sparcpublic_profiles(path):
+    """
+    Parse a SPARCPublic-style profile text file (TRANSP or CGYRO layout).
+
+    Format: blocks headed by ``# name | unit``, each followed by
+    ``index  value`` rows.
+
+    Returns
+    -------
+    dict
+        Keys for available quantities, each an ndarray. Always includes
+        ``rho``. Electron/ion profiles added when present:
+          - ne  [m^-3]
+          - Te  [keV]
+          - Ti  [keV]   (if present)
+          - ni  [m^-3]  (if present)
+        Also keeps raw auxiliaries ``polflux``, ``q`` when present, plus
+        ``units`` metadata.
+    """
+    path = Path(path)
+    sections = {}
+    current = None
+    current_unit = ''
+    values = []
+
+    with open(path) as f:
+        for raw in f:
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith('#'):
+                if current is not None:
+                    sections[current] = {
+                        'data': np.asarray(values, dtype=float),
+                        'unit': current_unit,
+                    }
+                # "# te | keV"  or  "# rho | -"
+                body = line[1:].strip()
+                name, _, unit = body.partition('|')
+                current = name.strip().lower()
+                current_unit = unit.strip()
+                values = []
+            else:
+                parts = line.split()
+                if len(parts) < 2:
+                    continue
+                values.append(float(parts[-1]))
+
+    if current is not None:
+        sections[current] = {
+            'data': np.asarray(values, dtype=float),
+            'unit': current_unit,
+        }
+
+    if 'rho' not in sections:
+        raise KeyError(f'No rho grid found in {path}. Sections: {list(sections)}')
+
+    rho = sections['rho']['data']
+    out = {
+        'rho': rho,
+        'units': {'rho': sections['rho']['unit']},
+    }
+    for key in ('polflux', 'q'):
+        if key in sections:
+            out[key] = sections[key]['data']
+            out['units'][key] = sections[key]['unit']
+
+    # Temperatures: file stores keV
+    for src, dst in (('te', 'Te'), ('ti', 'Ti')):
+        if src in sections:
+            if len(sections[src]['data']) != len(rho):
+                raise ValueError(
+                    f'{src} length {len(sections[src]["data"])} != rho length {len(rho)}'
+                )
+            out[dst] = sections[src]['data'].copy()
+            out['units'][dst] = 'keV'
+
+    # Densities: convert known file units -> m^-3
+    def _density_to_si(name, unit, data):
+        u = unit.lower().replace(' ', '')
+        if '10^20' in u or '10**20' in u or '1e20' in u:
+            return data * 1e20
+        if '10^19' in u or '10**19' in u or '1e19' in u:
+            return data * 1e19
+        if u in ('m^-3', 'm-3', '1/m^3', '/m^3'):
+            return data.copy()
+        raise ValueError(f'Unrecognized {name} unit {unit!r} in {path}')
+
+    for src, dst in (('ne', 'ne'), ('ni', 'ni')):
+        if src in sections:
+            if len(sections[src]['data']) != len(rho):
+                raise ValueError(
+                    f'{src} length {len(sections[src]["data"])} != rho length {len(rho)}'
+                )
+            out[dst] = _density_to_si(src, sections[src]['unit'], sections[src]['data'])
+            out['units'][dst] = 'm^-3'
+
+    return out
+
+
+def psi_n_and_rho_psi(profiles):
+    """Return (psi_N, rho_psi=sqrt(psi_N)) from polflux."""
+    if 'polflux' not in profiles:
+        raise KeyError('Profile file needs polflux to map rho -> psi_N correctly')
+    pf = profiles['polflux']
+    psi_N = (pf - pf[0]) / (pf[-1] - pf[0])
+    rho_psi = np.sqrt(np.clip(psi_N, 0.0, None))
+    return psi_N, rho_psi
+
+
+def build_manual_profs(profiles):
+    """manual_profs for kprof_loc='manual psi_N grid', on psi_N from polflux.
+
+    The profiles are handed to the solver on psi_N directly. Nothing here goes
+    through rho: psi_N comes straight from the file's polflux, so the old
+    psi_N -> sqrt -> square round trip through a rho grid is gone.
+    """
+    psi_N, _ = psi_n_and_rho_psi(profiles)
+    manual_profs = {
+        'Te': profiles['Te'],
+        'psi_N_Te': psi_N,
+        'ne': profiles['ne'] / 1e20,   # m^-3 -> 10^20 m^-3 (solver multiplies by 1e20)
+        'psi_N_ne': psi_N,
+    }
+    if 'Ti' in profiles:
+        manual_profs['Ti'] = profiles['Ti']
+        manual_profs['psi_N_Ti'] = psi_N
+    if 'ni' in profiles:
+        manual_profs['ni'] = profiles['ni'] / 1e20
+        manual_profs['psi_N_ni'] = psi_N
+    return manual_profs
 
 
 def _arr(x):
@@ -157,11 +321,11 @@ def kprof_load(kprof_loc='pfile', kprof_fp=None, manual_profs=None, psi_N_sep=1.
     ----------
     kprof_loc : string
         Which method to use to load kinetic parameters.  One of
-        ``'pfile'``, ``'OMFITnc'``, ``'manual psi_N grid'``,
+        ``'pfile'``, ``'OMFITnc'``, ``'sparcpublic'``, ``'manual psi_N grid'``,
         ``'manual rho grid'``, ``'manual EPEDNN loop'``, ``'manual profs'``.
     kprof_fp : string
         Filepath to the ``kprof_loc``-type file with kinetic parameters
-        (used by ``'pfile'`` and ``'OMFITnc'``).
+        (used by ``'pfile'``, ``'OMFITnc'`` and ``'sparcpublic'``).
     manual_profs : dict or None
         Caller-supplied profiles.  With ``kprof_loc='pfile'`` a non-None
         ``manual_profs`` overrides T_e only (n_e still comes from the pfile).
@@ -221,6 +385,24 @@ def kprof_load(kprof_loc='pfile', kprof_fp=None, manual_profs=None, psi_N_sep=1.
             'n_e': _arr(ne),                                 # m^-3
             'psin_ne': _arr(psi_N_unified),
         }
+
+    elif kprof_loc == 'sparcpublic':  # SPARCPublic TRANSP/CGYRO text export
+        profiles = read_sparcpublic_profiles(kprof_fp)       # keV, m^-3
+        psi_N, _ = psi_n_and_rho_psi(profiles)               # from polflux
+
+        kprof_params = {
+            'T_e': profiles['Te'],                           # keV
+            'psin_Te': psi_N,
+            'n_e': profiles['ne'],                           # m^-3
+            'psin_ne': psi_N,
+        }
+        # Ion profiles only when the file has them
+        if 'Ti' in profiles:
+            kprof_params['T_i'] = profiles['Ti']             # keV
+            kprof_params['psin_Ti'] = psi_N
+        if 'ni' in profiles:
+            kprof_params['n_i'] = profiles['ni']             # m^-3
+            kprof_params['psin_ni'] = psi_N
 
     elif kprof_loc in ('manual psi_N grid', 'manual rho grid'):
         # Profiles supplied directly by the caller, on their own radial grid.
