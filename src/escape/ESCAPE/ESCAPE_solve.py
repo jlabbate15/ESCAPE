@@ -6,6 +6,7 @@ from scipy.interpolate import interp1d
 from escape.ESCAPE.ESCAPE_api import ESCAPE
 from escape.helpers.ped_width_proxy import ped_top_width, check_top_method
 from escape.helpers.elmfree_scalings import elmfree_scaling
+from escape.saarelma_connor import bc_ig_helpers as bcig
 
 
 SC_PARAM_DEFAULTS = {
@@ -16,13 +17,14 @@ SC_PARAM_DEFAULTS = {
     'x_method': 'radas',
 }
 
+
 def ESCAPE_solve(
     sc_params,
     epednn_params,
     Z_eff = 1,
     Z_i = 1, # Z of ions
     P_tot_e = None, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
-    ne_x0 = None, # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
+    ne_x0 = None, # deprecated: set n_e(x=0) as sc_params['ne_x0']; only None is accepted
     tanh_center_psiN = None, # psi_N, centre of the tanh n_e initial guess (converted to SI x for sc_params['tanh_center']); None keeps sc_params as is, >= 1 uses the tanh_center=None default
     psiN_pwg = None, # psi_N, pedestal top (1 - pedestal width) for the 'tanh_linear' n_e initial guess (converted to SI x for sc_params['x_pwg'])
     ped_width_method = 'tanh+grad', # helpers/ped_width_proxy method locating the first-iteration n_e pedestal top: 'tanh', 'grad', 'lin', 'tanh+grad', ..., 'all', or 'corner'
@@ -87,15 +89,25 @@ def ESCAPE_solve(
         sol['psi_Te_eval']). The arrays and sol['SOLVE_KW'] (the sc_params
         dict) are shared with the running solve, so a callback that keeps
         values must copy them.
+
+    Notes
+    -----
+    All n_e boundary values (n_e(0), the Neumann dn_e/dx, 1D dn_e/dx(x=-inf))
+    are fixed once before the loop by bc_ig_helpers.resolve_fixed_ne_bcs,
+    from sc_params (ne_x0, dne_dx_bc, dne_dx_neginf, psi_N_dne_dx_neginf) or
+    the input profiles; see that function.
     """
     sc_params = {**SC_PARAM_DEFAULTS, **sc_params}  # caller's keys override defaults
+    if ne_x0 is not None:
+        raise ValueError("ESCAPE_solve(ne_x0=...) has moved: set n_e(x=0) as "
+                         "sc_params['ne_x0'] (m^-3) instead.")
     check_top_method(ped_width_method) # fail before the setup, not on the first EPEDNN call
 
     state = ESCAPE(
         Z_eff = Z_eff,
         Z_i = Z_i, # Z of ions
         P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
-        ne_x0 = ne_x0, # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
+        # ne_x0 is not passed here: resolve_fixed_ne_bcs sets it below
         equil_params = equil_params, # dictionary of required equilibrium parameters
         kprof_params = kprof_params, # dictionary of required kinetic profile (density, temperature) parameters
         quasineutral_flag = quasineutral_flag,
@@ -107,6 +119,25 @@ def ESCAPE_solve(
         verbose = verbose,
     )
     print("Initial state built.")
+
+    # n_e boundary values: resolved once from the given profile (or the user's
+    # values) and passed explicitly to every Saarelma-Connor solve, so they
+    # never follow the n_e that the loop below writes back into the state.
+    sc_model = state._normalise_model(sc_params['model'])
+    ne_bcs_fixed = bcig.resolve_fixed_ne_bcs(state, sc_params, sc_model)
+    # every solve imposes these values as given, whatever their source
+    sc_params['dne_method'] = ne_bcs_fixed['dne_method']
+    sc_params['dne_dx_bc'] = ne_bcs_fixed['dne_dx_bc']
+    if sc_model == '1D':
+        sc_params['dne_dx_neginf'] = ne_bcs_fixed['dne_dx_neginf']
+    C_where = ("" if ne_bcs_fixed['psi_N_dne_dx_neginf'] is None
+               else f"psi_N = {ne_bcs_fixed['psi_N_dne_dx_neginf']:.4f}, ")
+    C_msg = ("" if sc_model != '1D' else
+             f", dn_e/dx(x=-inf) = {ne_bcs_fixed['dne_dx_neginf']:.4e} m^-4 "
+             f"({C_where}{ne_bcs_fixed['dne_dx_neginf_source']})")
+    print(f"Fixed n_e BCs ({ne_bcs_fixed['loc']}): n_e(0) = {ne_bcs_fixed['ne_x0']:.4e} m^-3 "
+          f"({ne_bcs_fixed['ne_x0_source']}), dn_e/dx(psi_N = {ne_bcs_fixed['psi_N_bc']:.4f}) = "
+          f"{ne_bcs_fixed['dne_dx_bc']:.4e} m^-4 ({ne_bcs_fixed['dne_dx_bc_source']}){C_msg}")
 
     state.setup_epednn(model=epednn_params['epednn_model'], epednn_model=epednn_model)
     print("One-time EPEDNN setup was successful.")
@@ -189,6 +220,7 @@ def ESCAPE_solve(
             state.x_pwg_used = xp_clip
 
         res = state.solve_scmodel(**sc_params) # model and implementation are keys of sc_params
+        bcig.check_fixed_ne_bcs(state, ne_bcs_fixed, sc_model, ESCAPE_iter)
         x_sol, ne_sol = res['x'], res['ne']
         nFC_sol, nCX_sol = res['nFC'], res['nCX']
         T_e_pres, psi_N_pres = res['T_e_pres'], res['psi_N_pres']
@@ -247,7 +279,10 @@ def ESCAPE_solve(
         ne_ped_val = float(interp1d(state.psi_ne_eval, state.n_e, kind='linear',bounds_error=False, fill_value='extrapolate')(psi_ped))
         T_sep_eV = float(np.asarray(state.T_e)[-1] * 1e3)  # keV -> eV
         eV_to_J = 1.602176634e-19
-        Te_ped_eV = (float(pedestal_height) * 1.0e6 / (2.0 * ne_ped_val)) / eV_to_J # assumes Ti = Te and Zeff ~ 1, p_ped = 2 * ne_ped * Te_ped
+        if T_rat_flag:
+            Te_ped_eV = (float(pedestal_height) * 1.0e6 / ( (1+state.T_rat) * ne_ped_val)) / eV_to_J # assumes Ti = Te and Zeff ~ 1, p_ped = 2 * ne_ped * Te_ped
+        else:
+            raise NotImplementedError("ESCAPE_solve: T_rat_flag=False is not yet implemented; Ti is not yet supported through its profiles, only through T_rat.")  
         tanh_peak = 2.0 * np.tanh(1.0)  # shape-function maximum on [psi_ped, 1]
         aT0 = (Te_ped_eV - T_sep_eV) / tanh_peak
 
@@ -302,6 +337,7 @@ def ESCAPE_solve(
         sol['model'] = res['model']
         sol['implementation'] = res['implementation']
         sol['diagnostics'] = res['diagnostics']
+        sol['ne_bcs_fixed'] = dict(ne_bcs_fixed)
         if out_dir is not None:
             np.save(f'{out_dir_p}/ESCAPE_iter_{ESCAPE_iter}.npy', sol, allow_pickle=True)
         if on_iteration is not None:

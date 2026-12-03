@@ -86,6 +86,11 @@ class ESCAPE_state:
         # Load in equilibrium and kinetic profile quantities
         self.set_equil_params(eq=equil_params)
         self.set_kprof_params(kprof_params=kprof_params)
+        # Unchanged copy of the input n_e profile: n_e boundary values are read
+        # off it (bc_ig_helpers), never off the n_e that ESCAPE_solve writes back
+        if hasattr(self, 'n_e'):
+            self.n_e_input = np.array(self.n_e, dtype=float)
+            self.psi_ne_input = np.array(self.psi_ne_eval, dtype=float)
         
         # Calculate the magnetic field at each RZ grid point, sets self.B
         R_grid, Z_grid = np.meshgrid(self.rgrid, self.zgrid)

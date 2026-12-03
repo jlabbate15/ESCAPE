@@ -4,8 +4,10 @@ from pathlib import Path
 import time
 import matplotlib.pyplot as plt
 import itertools
+import traceback
 
 from escape.ESCAPE.ESCAPE_solve import ESCAPE_solve
+from escape.epednn.epednn_call import load_epednn_model
 from escape.helpers.parse_equil import mhd_load
 from escape.helpers.parse_prof import kprof_load, read_digitized_profile
 
@@ -33,7 +35,6 @@ if output_dir is not None:
 # ESCAPE parameters
 ESCAPE_tol_max = 1e-5
 ESCAPE_iter_max = 5
-ne_x0 = None # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
 T_rat_flag = True # True if using a temperature ratio between ions and electrons, False if doing something else
 T_rat = 1
 pol_norm = False # True for when the poloidal flux is not normalized by 2pi. COCOS 7 convention is pol_norm=False, so poloidal flux is normalized by 2pi
@@ -67,12 +68,20 @@ alpha_crits = np.array([0.01]) # likely unused, but left here for reference
 # Saarelma-Connor shared solver parameters
 sc_params.update({
     'x_res':40,
-    'ne_grad_bc_loc':'inner',
     'picard_gate_mode':'steep_grad',
     'picard_max_it':50,
     'picard_rtol':1e-6,
     'picard_relax':1.0,
     'reuse_setup':False,
+})
+
+# Boundary conditions, 'None' will read from input profiles
+sc_params.update({
+    'ne_grad_bc_loc':'inner',
+    'ne_x0': None, # m^-3, n_e(x=0); None reads it off the input n_e profile at psi_N = 1
+    'dne_dx_bc': None, # m^-4, Neumann dn_e/dx at ne_grad_bc_loc; omit to read it off the input profile
+    'psi_N_dne_dx_neginf': None, # psi_N where dn_e/dx(x=-inf) is read (default psi_N_inner_boundary)
+    'dne_dx_neginf': None, # m^-4, 1D dn_e/dx(x=-inf); omit to read it off the input profile
 })
 
 # Saarelma-Connor scipy specific
@@ -187,6 +196,9 @@ plt.close(fig2)
 
 
 # !!!!!!!!!!!!!!!!!! ESCAPE SCAN !!!!!!!!!!!!!!!!!!
+# Load EPEDNN once and reuse it for every run (otherwise ESCAPE_solve reloads it per run)
+epednn_model = load_epednn_model(epednn_params['epednn_model'])
+
 scan_total = len(alpha_crits) * len(C_KBMs) * len(De_chie_etgs) * len(nFC_x0s) * len(ncx_x0_ratios)
 print(f'Total number of ESCAPE runs: {scan_total}')
 
@@ -213,7 +225,6 @@ for combo in itertools.product(alpha_crits, C_KBMs, De_chie_etgs, nFC_x0s, ncx_x
             Z_i = Z_i, # Z of ions
             Z_eff = Z_eff, 
             P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
-            ne_x0 = ne_x0, # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
             ped_width_method = ped_width_method, # first-iteration n_e pedestal top
             equil_params = equil_params, # dictionary of required equilibrium parameters
             kprof_params = kprof_params, # dictionary of required kinetic profile (density, temperature) parameters
@@ -225,13 +236,34 @@ for combo in itertools.product(alpha_crits, C_KBMs, De_chie_etgs, nFC_x0s, ncx_x
             ESCAPE_tol_max = ESCAPE_tol_max,
             out_dir = run_dir, # directory to output files
             verbose = verbose,
+            epednn_model = epednn_model, # preloaded EPEDNN model, shared across runs
         )
         t1 = time.perf_counter()
 
     except Exception as e:
-        out_dict = {'failed': True, 'free_params': free_params, 'error': str(e)}
-        Path(run_dir).mkdir(parents=True, exist_ok=True) # in case ESCAPE_solve raised an error before creating output directory
-        np.save(run_dir + '/failed.npy', out_dict)
+        t1 = time.perf_counter()
+        if output_dir is not None:
+            tb_str = traceback.format_exc()
+            out_dict = {
+                'failed': True,
+                'run_index': i + 1,
+                'free_params': free_params,
+                'error_type': type(e).__name__,
+                'error': str(e),
+                'error_repr': repr(e),
+                'traceback': tb_str,
+                'elapsed_time': t1 - t0,
+            }
+            Path(run_dir).mkdir(parents=True, exist_ok=True) # in case ESCAPE_solve raised an error before creating output directory
+            np.save(run_dir + '/failed.npy', out_dict)
+            # also write a human-readable log
+            with open(run_dir + '/failed.txt', 'w') as f:
+                f.write(f'Run {i+1} failed after {t1-t0:.2f} sec\n')
+                f.write('free_params:\n')
+                for k, v in free_params.items():
+                    f.write(f'    {k} = {v}\n')
+                f.write(f'\n{type(e).__name__}: {e}\n\n')
+                f.write(tb_str)
 
     if i%50 == 0:
         print(f'Scan {i+1} of {scan_total} completed')

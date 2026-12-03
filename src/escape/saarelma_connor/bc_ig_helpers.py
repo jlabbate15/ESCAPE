@@ -49,14 +49,13 @@ Where the values come from
 ==========================
 The Neumann value is selected by ``dne_method``:
 
-``"state"`` (default)
-    read off the kinetic profile the state holds, ``state.n_e`` (on
-    ``state.psi_ne_eval``), interpolated onto the solver's ``x_init``
-    grid at the moment the boundary conditions are resolved;
+``"input profiles"`` (default)
+    ``dne_dx_bc`` if given (as computed by :func:`resolve_fixed_ne_bcs`),
+    else read off the input n_e profile (``state.n_e_input``, never the
+    n_e a loop writes back), so it cannot drift;
 
 ``"user"``
-    ``dne_dx_bc`` (m^-4), used as given at the location ``ne_bc_loc``
-    selects;
+    ``dne_dx_bc`` (m^-4), given directly by the user, used as given;
 
 ``"Saarelma2023"``  (``ne_bc_loc="outer"`` only)
     Saarelma et al. 2023 Eq. (20), the separatrix gradient of an
@@ -72,10 +71,15 @@ The Neumann value is selected by ``dne_method``:
     initial-guess D_KBM exists.  It is computed once, before the KBM
     Picard loop, and stays frozen for the whole solve.
 
-``ne_inner`` (the pedestal-top density for the initial guess) and
-``dne_dx_neginf`` (the integration constant below) are used as given
-when supplied and otherwise fall back to ``state.n_e``.  The Dirichlet
-value is always ``state.ne_x0``.
+``dne_dx_neginf`` (the integration constant below) is used as given, else
+read off the input n_e profile at x_inner.  ``ne_inner`` (initial guess
+only) falls back to ``state.n_e``.  The Dirichlet value is ``state.ne_x0``.
+
+Values held fixed through a loop of solves
+==========================================
+``ESCAPE_solve`` overwrites ``state.n_e`` between solves, so it resolves
+all n_e boundary values once with :func:`resolve_fixed_ne_bcs` and checks
+them after each solve with :func:`check_fixed_ne_bcs`.
 
 Only what was asked for is looked up
 ====================================
@@ -115,6 +119,8 @@ __all__ = [
     "resolve_saarelma2023_neumann",
     "build_ne_initial_guess",
     "resolve_integration_constant",
+    "resolve_fixed_ne_bcs",
+    "check_fixed_ne_bcs",
     "integrate_from_separatrix",
 ]
 
@@ -122,11 +128,12 @@ __all__ = [
 NE_BC_LOCS = ("inner", "outer")
 
 #: The supported ways of setting the Neumann value (``dne_method``).
-NE_DNE_METHODS = ("user", "state", "Saarelma2023")
+NE_DNE_METHODS = ("input profiles", "user", "Saarelma2023")
 
 #: Labels recorded in ``NeBCs.origin`` / ``NeBCs.ne_inner_origin``.
-_PROFILE_ORIGIN = "state.n_e profile"
+_STATE_NE_ORIGIN = "state.n_e profile"     # initial-guess density only
 _USER_ORIGIN = "user-specified"
+_INPUT_PROFILES_ORIGIN = "input profiles"
 _SAARELMA_ORIGIN = "Saarelma 2023 Eq. (20)"
 
 # |tanh argument| of the "tanh" initial guess at the endpoint nearer to
@@ -158,7 +165,7 @@ class NeBCs:
         Where ``dne_dx`` came from, for logging.
     ne_inner_origin : str
         Where ``ne_inner_guess`` came from, for logging.
-    method : {"user", "state", "Saarelma2023"}
+    method : {"input profiles", "user", "Saarelma2023"}
         How ``dne_dx`` is set; see the module docstring.
     tau_par : float or None
         Parallel loss time (s) of the ``"Saarelma2023"`` method.
@@ -174,7 +181,7 @@ class NeBCs:
     ne_inner_guess: float
     origin: str = ""
     ne_inner_origin: str = ""
-    method: str = "state"
+    method: str = "input profiles"
     tau_par: float = None
     D_sol: float = None
 
@@ -321,10 +328,10 @@ def check_dne_method(dne_method, ne_bc_loc, dne_dx_bc=None, tau_par=None):
         )
     if method == "user" and dne_dx_bc is None:
         raise ValueError("dne_method='user' requires dne_dx_bc.")
-    if method != "user" and dne_dx_bc is not None:
+    if method == "Saarelma2023" and dne_dx_bc is not None:
         raise ValueError(
-            f"dne_dx_bc is only used by dne_method='user' (got "
-            f"dne_method={method!r}); drop it or set dne_method='user'."
+            f"dne_dx_bc is only used by dne_method='user' or 'input profiles' "
+            f"(got dne_method={method!r}); drop it or set dne_method='user'."
         )
     if method == "Saarelma2023":
         if tau_par is None or not float(tau_par) > 0.0:
@@ -382,7 +389,64 @@ def _profile_ne_inner(state, x_inner):
     return ne_inner_val
 
 
-def resolve_ne_bcs(state, ne_bc_loc, dne_method="state", dne_dx_bc=None,
+# psi_N tolerance for the input profile reaching a boundary-condition location
+_PSI_TOL = 1e-9
+
+
+def _input_ne_profile(state):
+    """The input n_e profile ``(psi_N, n_e)`` kept on the state at construction."""
+    psi = getattr(state, "psi_ne_input", None)
+    n_e = getattr(state, "n_e_input", None)
+    if psi is None or n_e is None:
+        raise ValueError(
+            "the state holds no input n_e profile (state.n_e_input / "
+            "state.psi_ne_input), so n_e boundary values cannot be read off it; "
+            "give dne_dx_bc (dne_method='user') and dne_dx_neginf instead.")
+    psi, n_e = np.asarray(psi, dtype=float), np.asarray(n_e, dtype=float)
+    if psi.ndim != 1 or psi.shape != n_e.shape or psi.size < 3:
+        raise ValueError("the input n_e profile must be 1D, at least 3 points, "
+                         "on a psi_N grid of the same length.")
+    if not np.all(np.diff(psi) > 0.0):
+        raise ValueError("the input n_e profile's psi_N grid must be strictly "
+                         "increasing.")
+    return psi, n_e
+
+
+def _check_in_input_range(state, name, psi):
+    """Raise if psi_N = ``psi`` is outside the input n_e profile (no extrapolation)."""
+    psi_ne, _ = _input_ne_profile(state)
+    if not psi_ne[0] - _PSI_TOL <= psi <= psi_ne[-1] + _PSI_TOL:
+        raise ValueError(
+            f"{name} = {psi} lies outside the input n_e profile's psi_N range "
+            f"[{psi_ne[0]}, {psi_ne[-1]}]; boundary values are not extrapolated.")
+
+
+def _input_ne_at(state, psi):
+    """n_e (m^-3) of the input profile at psi_N = ``psi``."""
+    _check_in_input_range(state, "psi_N", psi)
+    psi_ne, n_e = _input_ne_profile(state)
+    return float(np.interp(psi, psi_ne, n_e))
+
+
+def _input_gradient_at(state, psi, name="psi_N"):
+    """dn_e/dx (m^-4) of the input profile at psi_N = ``psi``: dn_e/dpsi_N on
+    its own points (edge_order=2) times dpsi_N/dx of x = r_psi - r_psi[-1]."""
+    _check_in_input_range(state, name, psi)
+    psi_ne, n_e = _input_ne_profile(state)
+    dne_dpsi = np.gradient(n_e, psi_ne, edge_order=2)
+    psi_pres = np.asarray(state.psi_N_pres, dtype=float)
+    x = np.asarray(state.r_psi, dtype=float) - float(state.r_psi[-1])
+    dx_dpsi = np.gradient(x, psi_pres, edge_order=2)
+    return float(np.interp(psi, psi_ne, dne_dpsi)
+                 / np.interp(psi, psi_pres, dx_dpsi))
+
+
+def _psi_at_x(state, x):
+    """psi_N at SI ``x`` on the solver grid."""
+    return float(np.interp(x, state.x_init, state.psi_N_pres))
+
+
+def resolve_ne_bcs(state, ne_bc_loc, dne_method="input profiles", dne_dx_bc=None,
                    ne_inner=None, tau_par=None,
                    require_negative_slope=False):
     """Resolve the n_e boundary conditions for one solve.
@@ -400,18 +464,19 @@ def resolve_ne_bcs(state, ne_bc_loc, dne_method="state", dne_dx_bc=None,
     Parameters
     ----------
     state : saarelma_connor
-        Solver instance.  ``state.n_e``, ``state.psi_ne_eval``,
+        Solver instance.  ``state.n_e_input``, ``state.psi_ne_input``,
         ``state.psi_N_pres``, ``state.x_init``, ``state.ne_x0`` and
         ``state.x_inner`` must already be set (i.e. call this after the
         equilibrium/profile setup and after ``find_inner_boundary``).
     ne_bc_loc : {"inner", "outer"}
         Boundary-condition pathway; see the module docstring.
-    dne_method : {"state", "user", "Saarelma2023"}
+    dne_method : {"input profiles", "user", "Saarelma2023"}
         How the Neumann value is set; see the module docstring.
         ``"Saarelma2023"`` is valid only with ``ne_bc_loc="outer"``.
     dne_dx_bc : float, optional
-        Neumann value dn_e/dx (m^-4) for ``dne_method="user"``, imposed at
-        x_inner for ``"inner"`` and at the separatrix for ``"outer"``.
+        Neumann value dn_e/dx (m^-4), imposed at x_inner (``"inner"``) or
+        the separatrix (``"outer"``).  Required by ``"user"``; optional for
+        ``"input profiles"``, which otherwise reads it off the input profile.
     ne_inner : float, optional
         Pedestal-top density (m^-3) for the initial guess only.  None reads
         it off ``state.n_e`` at x_inner.
@@ -441,10 +506,14 @@ def resolve_ne_bcs(state, ne_bc_loc, dne_method="state", dne_dx_bc=None,
     if method == "user":
         dne_dx_val = float(dne_dx_bc)
         origin = _USER_ORIGIN
-    elif method == "state":
-        x_neumann = x_inner if loc == "inner" else 0.0
-        dne_dx_val = _profile_gradient_at(state, x_neumann)
-        origin = _PROFILE_ORIGIN
+    elif method == "input profiles":
+        if dne_dx_bc is not None:
+            dne_dx_val = float(dne_dx_bc)
+        else:
+            psi_neumann = _psi_at_x(state, x_inner) if loc == "inner" else 1.0
+            dne_dx_val = _input_gradient_at(state, psi_neumann,
+                                            "Neumann location psi_N")
+        origin = _INPUT_PROFILES_ORIGIN
     else:  # "Saarelma2023"
         # Needs D_SOL = D_ped(0), hence D_KBM, hence the n_e initial guess
         # built from these very BCs -- so it is left pending here and set
@@ -461,7 +530,7 @@ def resolve_ne_bcs(state, ne_bc_loc, dne_method="state", dne_dx_bc=None,
         ne_inner_origin = _USER_ORIGIN
     else:
         ne_inner_guess = _profile_ne_inner(state, x_inner)
-        ne_inner_origin = _PROFILE_ORIGIN
+        ne_inner_origin = _STATE_NE_ORIGIN
 
     # Kept for backwards compatibility with callers/notebooks that read
     # these attributes off the state after a solve.
@@ -808,7 +877,8 @@ def resolve_integration_constant(state, dne_dx_neginf=None):
     """Saarelma's constant of integration C = dn_e/dx|_{x=-inf} (m^-4).
 
     ``dne_dx_neginf`` is used as given when not None; otherwise C is read
-    off ``state.n_e`` at the pedestal top.
+    off the input n_e profile (``state.n_e_input``) at x_inner, so it cannot
+    drift with the n_e a loop writes back.  Raises if there is no input profile.
 
     **Not a boundary condition.**  In the original state this is the
     particle flux left over where the edge-neutral ionisation source has
@@ -820,14 +890,160 @@ def resolve_integration_constant(state, dne_dx_neginf=None):
 
     Because it is a state constant rather than a boundary condition it is
     resolved independently of ``ne_bc_loc`` -- an ``"outer"`` solve still
-    needs it, and it still comes from the pedestal top of ``state.n_e``.
+    needs it.
     """
     if dne_dx_neginf is not None:
         val = float(dne_dx_neginf)
     else:
-        val = _profile_gradient_at(state, float(state.x_inner))
+        val = _input_gradient_at(state, _psi_at_x(state, float(state.x_inner)),
+                                 "x_inner psi_N")
     state.dne_dx_neginf = val
     return val
+
+
+def resolve_fixed_ne_bcs(state, sc_params, model):
+    """Resolve n_e(0), the Neumann dn_e/dx and (1D) dn_e/dx(x=-inf) once, to be
+    held fixed through the ESCAPE loop.  Each is the user's value if given,
+    else read off the input n_e profile on its own psi_N points (dn_e/dpsi_N
+    by ``np.gradient``, edge_order=2, times dpsi_N/dx of the solver grid).
+
+    Parameters
+    ----------
+    state : ESCAPE
+        Holds the input n_e profile and equilibrium; ``state.ne_x0`` is set.
+    sc_params : dict
+        Saarelma-Connor parameters.  Read: ``ne_grad_bc_loc``,
+        ``psi_N_inner_boundary``, ``dne_method`` ('input profiles', the
+        default, or 'user'), ``dne_dx_bc``, ``dne_dx_neginf``.
+        Popped: ``ne_x0`` (m^-3; default the profile at psi_N = 1) and
+        ``psi_N_dne_dx_neginf`` (default ``psi_N_inner_boundary``).
+    model : {'1D', '3D'}
+        Normalised model name; 3D has no dn_e/dx(x=-inf).
+
+    Returns
+    -------
+    dict
+        Values, psi_N locations, sources ('user' or 'input profiles') and the
+        ``dne_method`` to give the solves.
+
+    Raises
+    ------
+    ValueError
+        For Saarelma2023/tau_par, conflicting or misplaced inputs, or a
+        location outside the profile's psi_N range.
+    """
+    loc = check_ne_bc_loc(sc_params.get('ne_grad_bc_loc', 'inner'))
+    psi_C_user = sc_params.pop('psi_N_dne_dx_neginf', None)
+    C_user = sc_params.get('dne_dx_neginf')
+
+    # Options that would make a boundary value move, or that conflict
+    method_given = sc_params.get('dne_method') is not None
+    method = str(sc_params.get('dne_method') or 'input profiles').lower()
+    if method == 'saarelma2023':
+        raise ValueError(
+            "dne_method='Saarelma2023' derives dn_e/dx(0) from D_SOL, which "
+            "changes with the profiles, so it cannot be held fixed.  Give the "
+            "separatrix gradient as sc_params['dne_dx_bc'] instead, or leave it "
+            "out to take it from the given n_e profile.")
+    if method not in ('user', 'input profiles'):
+        check_dne_method(method, loc)  # raises with the list of valid methods
+    if method == 'user' and sc_params.get('dne_dx_bc') is None:
+        raise ValueError("dne_method='user' requires sc_params['dne_dx_bc'].")
+    if method_given and method != 'user' and sc_params.get('dne_dx_bc') is not None:
+        raise ValueError(
+            f"sc_params['dne_dx_bc'] is a user value, but dne_method={method!r} "
+            "takes it from the input profiles; set dne_method='user' (or leave "
+            "dne_method out) to use it.")
+    if sc_params.get('tau_par') is not None:
+        raise ValueError("tau_par is only used by dne_method='Saarelma2023', "
+                         "which cannot be held fixed (see above).")
+    if C_user is not None and psi_C_user is not None:
+        raise ValueError(
+            "give either sc_params['dne_dx_neginf'] (the value) or "
+            "sc_params['psi_N_dne_dx_neginf'] (where to read it off the given "
+            "n_e profile), not both.")
+    if model == '3D' and (C_user is not None or psi_C_user is not None):
+        raise ValueError("dne_dx_neginf / psi_N_dne_dx_neginf only apply to "
+                         "model='1D'; the 3D model has no integration constant "
+                         "dn_e/dx(x=-inf).")
+
+    ne_x0 = sc_params.pop('ne_x0', None)
+    if 'ne_x0' in (sc_params.get('free_params') or {}):
+        raise ValueError(
+            "n_e(x=0) is set once, before the loop, from sc_params['ne_x0'] (or "
+            "the given profile); drop it from sc_params['free_params'], where it "
+            "would reset it in each solve.")
+    if ne_x0 is not None and not float(ne_x0) > 0.0:
+        raise ValueError(f"ne_x0 = {ne_x0!r} m^-3 must be positive.")
+
+    psi_in = sc_params.get('psi_N_inner_boundary')
+    if psi_in is None:
+        raise ValueError(
+            "fixed n_e boundary conditions need a fixed "
+            "sc_params['psi_N_inner_boundary'], so they stay at one location.")
+    psi_in = float(psi_in)
+    psi_C = psi_in if psi_C_user is None else float(psi_C_user)
+
+    # Everything not given is read off the input n_e profile, on its own grid
+    _check_in_input_range(state, 'psi_N_inner_boundary', psi_in)
+
+    # n_e(x=0), Dirichlet
+    if ne_x0 is not None:
+        ne_x0, ne_x0_src = float(ne_x0), 'user'
+    else:
+        ne_x0, ne_x0_src = _input_ne_at(state, 1.0), 'input profiles'
+    state.ne_x0 = ne_x0
+    # read by the initial guess's pedestal-top density (_profile_ne_inner)
+    state.ne_x0_manual = ne_x0_src == 'user'
+
+    # The Neumann value at the chosen location
+    psi_bc = 1.0 if loc == 'outer' else psi_in
+    if sc_params.get('dne_dx_bc') is not None:
+        dne_dx_bc, bc_src = float(sc_params['dne_dx_bc']), 'user'
+    else:
+        dne_dx_bc, bc_src = _input_gradient_at(state, psi_bc), 'input profiles'
+
+    # dn_e/dx(x=-inf), 1D only
+    if model != '1D':
+        dne_dx_neginf, C_src, psi_C = None, None, None
+    elif C_user is not None:
+        dne_dx_neginf, C_src, psi_C = float(C_user), 'user', None
+    elif loc == 'inner' and abs(psi_C - psi_in) <= _PSI_TOL:
+        # dn_e/dx at x_inner either way: the inner Neumann value and its source
+        dne_dx_neginf, C_src = dne_dx_bc, bc_src
+    else:
+        dne_dx_neginf = _input_gradient_at(state, psi_C, 'psi_N_dne_dx_neginf')
+        C_src = 'input profiles'
+
+    return {
+        'loc': loc,
+        'dne_method': bc_src,   # 'user' or 'input profiles', as the solves take it
+        'ne_x0': ne_x0, 'ne_x0_source': ne_x0_src,
+        'dne_dx_bc': dne_dx_bc, 'psi_N_bc': psi_bc, 'dne_dx_bc_source': bc_src,
+        'dne_dx_neginf': dne_dx_neginf, 'psi_N_dne_dx_neginf': psi_C,
+        'dne_dx_neginf_source': C_src,
+    }
+
+
+def check_fixed_ne_bcs(state, fixed, model, ESCAPE_iter):
+    """Raise RuntimeError if the last solve imposed n_e boundary values other
+    than ``fixed`` (from :func:`resolve_fixed_ne_bcs`); ``ESCAPE_iter`` only
+    labels the error."""
+    imposed = {
+        'ne_x0': float(state.ne_x0),
+        'loc': state.ne_bcs.loc,
+        'dne_method': state.ne_bcs.method,
+        'dne_dx_bc': float(state.ne_bcs.dne_dx),
+    }
+    if model == '1D':
+        imposed['dne_dx_neginf'] = float(state.dne_dx_neginf)
+    bad = [f"{k} = {v!r} (fixed {fixed[k]!r})" for k, v in imposed.items()
+           if v != fixed[k]]
+    if bad:
+        raise RuntimeError(
+            f"ESCAPE iteration {ESCAPE_iter}: the Saarelma-Connor solve imposed "
+            f"n_e boundary values that differ from the fixed ones: "
+            f"{'; '.join(bad)}.")
 
 
 def reject_legacy_ne_inner_bc(ne_inner_bc):
