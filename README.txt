@@ -9,19 +9,40 @@ This code was created by John Anthony Labbate (john.a.labbate@columbia.edu) and 
 
 Installation (Python 3.12 recommended)
 ---------------------------------------
-Use Python 3.12. ESCAPE requires Python >= 3.11, but very new
-Python releases may not yet be supported by juliacall/PythonCall (used for EPED1).
-With conda, create and activate a Python 3.12 environment first:
-    conda create -n escape python=3.12
-    conda activate escape
+Use Python 3.12. ESCAPE requires Python >= 3.11.
+Newer Python releases may not yet be supported by juliacall/PythonCall, required for EPED1.
 
-Then clone (with submodules) and install:
-    git clone --recurse-submodules https://github.com/jlabbate15/ESCAPE.git
-    cd ESCAPE
-    pip install -e .              # escape + numpy, scipy, matplotlib
-    pip install -e ".[eped1]"     # also juliacall + juliapkg, for epednn_model='EPED1'
-    pip install -e ".[oft]"       # also OpenFUSIONToolkit, for g-file loading in escape.helpers
-    pip install -e ".[eped1,oft]" # both
+1. Create and activate a Python 3.12 environment, using either conda or venv.
+
+   Option A - conda:
+       conda create -n escape python=3.12
+       conda activate escape
+
+   Option B - venv (needs a Python 3.12 interpreter already installed, e.g. python3.12):
+       python3.12 -m venv ~/venvs/escape
+       source ~/venvs/escape/bin/activate      # Windows: ~/venvs/escape/Scripts/activate
+       pip install --upgrade pip
+
+2. Install netCDF4 if your system does not have it:
+       pip install netCDF4
+   With conda, you can use the conda-forge build instead (it brings in the HDF5/netCDF C libraries):
+       conda install -c conda-forge netcdf4
+
+3. Clone (with submodules) and install:
+       git clone --recurse-submodules https://github.com/jlabbate15/ESCAPE.git
+       cd ESCAPE
+       pip install -e .              # escape + numpy, scipy, matplotlib
+       pip install -e ".[eped1]"     # also juliacall + juliapkg, for epednn_model='EPED1'
+       pip install -e ".[oft]"       # also OpenFUSIONToolkit, for g-file loading in escape.helpers
+       pip install -e ".[eped1,oft]" # both
+
+4. (Optional) Use the environment in Jupyter notebooks. With the environment active, register it as a kernel:
+       pip install ipykernel
+       python -m ipykernel install --user --name escape --display-name "Python (escape)"
+   Then open a notebook (Jupyter Lab/Notebook or VS Code) and choose the "Python (escape)" kernel
+   (Kernel > Change Kernel, or the kernel picker in the top right of VS Code).
+   To remove the kernel later:
+       jupyter kernelspec uninstall escape
 
 EPED1 needs no further setup: the first ESCAPE run with epednn_model='EPED1' downloads
 Julia (if needed), EPEDNN.jl and its Julia dependencies automatically (a few minutes,
