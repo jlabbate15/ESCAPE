@@ -31,10 +31,13 @@ Newer Python releases may not yet be supported by juliacall/PythonCall, required
 3. Clone (with submodules) and install:
        git clone --recurse-submodules https://github.com/jlabbate15/ESCAPE.git
        cd ESCAPE
-       pip install -e .              # escape + numpy, scipy, matplotlib
-       pip install -e ".[eped1]"     # also juliacall + juliapkg, for epednn_model='EPED1'
-       pip install -e ".[oft]"       # also OpenFUSIONToolkit, for g-file loading in escape.helpers
-       pip install -e ".[eped1,oft]" # both
+       pip install -e .                 # escape + numpy, scipy, matplotlib
+       pip install -e ".[eped1]"        # also juliacall + juliapkg, for epednn_model='EPED1'
+       pip install -e ".[epednn_sparc]" # also tensorflow, for epednn_model='EPED_SPARC' or 'EPED_SCOPING'
+       pip install -e ".[oft]"          # also OpenFUSIONToolkit, for g-file loading in escape.helpers
+       pip install -e ".[eped1,epednn_sparc,oft]" # all of the above
+   If you cloned without --recurse-submodules, fetch the epednn_mit submodule with:
+       git submodule update --init
 
 4. (Optional) Use the environment in Jupyter notebooks. With the environment active, register it as a kernel:
        pip install ipykernel
@@ -48,14 +51,29 @@ EPED1 needs no further setup: the first ESCAPE run with epednn_model='EPED1' dow
 Julia (if needed), EPEDNN.jl and its Julia dependencies automatically (a few minutes,
 once per environment).
 
+EPEDNN models
+-------------
+Choose the model with epednn_model:
+- 'EPED1'        - EPED1 neural network from EPEDNN.jl (Julia, through juliacall). Needs the [eped1] extra.
+- 'EPED_SPARC'   - EPED neural network trained for SPARC, from epednn_mit (TensorFlow). Needs the
+                   [epednn_sparc] extra.
+- 'EPED_SCOPING' - EPED neural network for scoping studies, from epednn_mit (TensorFlow). Needs the
+                   [epednn_sparc] extra.
+The two epednn_mit models (code and pre-trained weights) come from the git submodule at
+dependencies/epednn_mit (https://github.com/aaronkho/epednn_mit), not from pip. The submodule
+follows that repository's 'scoping_model' branch, because the scoping model is not yet on its main
+branch; the SPARC model is on both. The weights are in
+    dependencies/epednn_mit/src/epednn_mit/models/sparc/epednn_mit_sparc_*.pkl
+    dependencies/epednn_mit/src/epednn_mit/models/scoping/epednn_mit_scoping_*.pkl
+To update the submodule to the latest commit on that branch:
+    git submodule update --init --remote dependencies/epednn_mit
+
 Only editable (-e) installs are supported: ESCAPE finds dependencies/epednn_mit
 relative to its source files. Then import with, e.g.:
     from escape.ESCAPE.ESCAPE_solve import ESCAPE_solve
 
 Install separately when needed:
 - Firedrake 2026.4.1             - 3D model, or implementation='firedrake'
-- tensorflow                     - epednn_model='EPED_SPARC' or 'EPED_SCOPING' (dependencies/epednn_mit;
-                                   the scoping model is on its 'scoping_model' branch)
 - OpenFUSIONToolkit              - g-file loading in escape.helpers (or use the [oft] extra above;
                                    PyPI wheels exist for macOS arm64/x86_64 and Linux)
 - omfit-classes, uncertainties   - profile loading in escape.helpers

@@ -6,10 +6,15 @@ build-backend = "setuptools.build_meta"
 # Only editable installs are supported: ESCAPE finds dependencies/epednn_mit
 # relative to its source files.
 #
+# Optional extras (see [project.optional-dependencies]):
+#   pip install -e ".[eped1]"         - juliacall + juliapkg, for epednn_model='EPED1'
+#   pip install -e ".[epednn_sparc]"  - tensorflow, for epednn_model='EPED_SPARC' or 'EPED_SCOPING'
+#                                       (model code and weights come from the git submodule
+#                                       dependencies/epednn_mit, not from pip)
+#   pip install -e ".[oft]"           - OpenFUSIONToolkit, for escape.helpers g-file loading
+#
 # Install these separately when you need them:
 #   firedrake          - 3D model, or implementation='firedrake'
-#   epednn_mit         - EPED_SPARC (dependencies/epednn_mit)
-#   OpenFUSIONToolkit  - escape.helpers g-file loading (or: pip install -e ".[oft]")
 #   omfit_classes      - escape.helpers profile loading
 
 [project]
@@ -26,6 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 eped1 = ["juliacall", "juliapkg"]
+epednn_sparc = ["tensorflow>=2.18.1"] # EPED_SPARC / EPED_SCOPING; same minimum as epednn_mit's own tensorflow extra
 oft = ["OpenFUSIONToolkit"]
 
 [tool.setuptools.packages.find]
