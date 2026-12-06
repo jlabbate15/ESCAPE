@@ -292,10 +292,14 @@ class epednn_class:
             nsfrac: [  0.2  ,   0.8  ]
             tesep:  [ 50.0  , 500.0  ]'''
 
-            inputs['aspect'] = inputs['r'] / inputs['a']
-            inputs['tesep'] = self.T_e[-1] * 1000 # eV
-            n_GW = inputs['ip'] / (np.pi * inputs['a']**2)  # m^-3
-            inputs['fgped'] = inputs['neped'] * 1e-1 / n_GW
+            inputs['tesep']   = self.T_e[-1] * 1000 # eV
+
+            inputs['aspect']  = inputs['r'] / inputs['a']
+            epsilon           = inputs['a'] / inputs['r']
+            shaping           = 0.5 * (1.0 + inputs['kappa']**2 * (1.0 + 2.0*inputs['delta']**2 - 1.2*inputs['delta']**3)) * (1.17 - 0.65*epsilon) / (1.0 - epsilon**2)**2
+            inputs['fgped']   = inputs['neped'] * np.pi * inputs['a']**2 / (10.0 * inputs['ip'])
+            inputs['qstar']   = 5.0 * inputs['a']**2 * inputs['bt'] * shaping / (inputs['r'] * inputs['ip'])
+            inputs['nsfrac']  = float(self.n_e[-1] / self.ne_ped_h) # n_e,sep / n_e,ped, both in m^-3 (nsfrac must be dimensionless)
 
             x = np.atleast_2d([
                 inputs["a"], 
@@ -303,17 +307,17 @@ class epednn_class:
                 inputs["kappa"],
                 inputs["delta"],
                 inputs["bt"], 
-                inputs["qstar"], # missing
+                inputs["qstar"],
                 inputs["betan"],
                 inputs["zeffped"],
                 inputs["fgped"],
-                inputs["nsfrac"], # missing
+                inputs["nsfrac"],
                 inputs["tesep"]
             ])
             solution = self.epednn_model.predict(x)[0]  # [[ped_height, ped_width]]
             print(solution)
-            self.pedestal_pressure = solution[0] / 1000     # in MPa -> kPa
-            self.pedestal_width = solution[1]              # in normalized poloidal flux
+            self.pedestal_pressure = solution[0] / 1000 # kPa -> MPa
+            self.pedestal_width = solution[1]           # normalized poloidal flux
 
 
         return self.pedestal_pressure, self.pedestal_width, self.betan
