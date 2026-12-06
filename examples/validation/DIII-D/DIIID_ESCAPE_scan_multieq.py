@@ -44,7 +44,6 @@ if output_dir is not None:
 # ESCAPE parameters
 ESCAPE_tol_max = 1e-5
 ESCAPE_iter_max = 5
-ne_x0 = None # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
 T_rat_flag = True # True if using a temperature ratio between ions and electrons, False if doing something else
 T_rat = 1
 pol_norm = False # True for when the poloidal flux is not normalized by 2pi. COCOS 7 convention is pol_norm=False, so poloidal flux is normalized by 2pi
@@ -74,6 +73,10 @@ alpha_crits = np.array([0.01]) # likely unused, but left here for reference
 sc_params.update({
     'x_res':40,
     'ne_grad_bc_loc':'inner',
+    'ne_x0': None, # m^-3, n_e(x=0); None reads it off the input n_e profile at psi_N = 1
+    # 'dne_dx_bc': None, # m^-4, Neumann dn_e/dx at ne_grad_bc_loc; omit to read it off the input profile
+    # 'dne_dx_neginf': None, # m^-4, 1D dn_e/dx(x=-inf); omit to read it off the input profile
+    # 'psi_N_dne_dx_neginf': None, # psi_N where dn_e/dx(x=-inf) is read (default psi_N_inner_boundary)
     'picard_gate_mode':'steep_grad',
     'picard_max_it':50,
     'picard_rtol':1e-6,
@@ -194,10 +197,7 @@ def load_equilibrium(mhd_fp, kprof_fp):
 
 
 def kprof_to_profiles(kprof_params):
-    """kprof_params -> the layout calc_pressure_profile expects, so the
-    experimental pedestal pressure comes from the same profiles ESCAPE is fed.
-    Keys follow kprof_load (psin_ne, n_e, psin_Te, T_e). With no T_i/n_i keys,
-    calc_pressure_profile uses p = 2*ne*Te."""
+    """Copy of the electron profiles in kprof_params, with units."""
     return {
         'psin_ne': kprof_params['psin_ne'],
         'n_e': kprof_params['n_e'],           # m^-3
@@ -222,8 +222,7 @@ for mhd_fp, kprof_fp in equilibria:
     Z_eff = read_omfitnc_zeff(kprof_fp)  # dimensionless, at psi_N = ZEFF_PSI_N
     Z_i = 1
 
-    # ESCAPE_state inputs, plus the same profiles in calc_pressure_profile form
-    # so out_dict['profiles'] and the experimental pedestal pressure match them.
+    # ESCAPE_state inputs, plus a copy of the same profiles
     equil_params, kprof_params = load_equilibrium(mhd_fp, kprof_fp)
     profiles = kprof_to_profiles(kprof_params)
 
@@ -255,7 +254,6 @@ for mhd_fp, kprof_fp in equilibria:
                 Z_i = Z_i, # Z of ions
                 Z_eff = Z_eff, 
                 P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
-                ne_x0 = ne_x0, # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
                 ped_width_method = ped_width_method, # first-iteration n_e pedestal top
                 equil_params = equil_params, # dictionary of required equilibrium parameters
                 kprof_params = kprof_params, # dictionary of required kinetic profile (density, temperature) parameters

@@ -25,6 +25,6 @@ echo "Working directory: $(pwd)"
 echo "Python: $(which python)"
 python --version
 
-python scan_SCfp_ESCAPE_DIIID.py
+python DIIID_ESCAPE_scan_multieq.py
 
 echo "Job finished at $(date)"
