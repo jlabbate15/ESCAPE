@@ -13,6 +13,7 @@ examples/device_prediction/DIII-D/scans/plot_densfp_compare.ipynb
 examples/device_prediction/DIII-D/scans/plot_ESCAPE_modes.ipynb
 examples/device_prediction/DIII-D/scans/plot_scan_SCfp_ESCAPE_profiles.ipynb
 examples/device_prediction/DIII-D/scans/plot_scan_SCfp_ESCAPE.ipynb
+examples/device_prediction/SPARC/scans/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
