@@ -263,6 +263,7 @@ def ESCAPE_solve(
             pedestal_height_prev, pedestal_width_prev = pedestal_height, pedestal_width
             pedestal_height, pedestal_width, betan = state.feed_epednn(model=epednn_params['epednn_model'], psin_ped=pedestal_width_prev, pres_gfile=epednn_params['pres_gfile'])
         elif not EPED_pw_only:
+            pedestal_height_prev, pedestal_width_prev = pedestal_height, pedestal_width # for tolerancing
             pw = ped_top_width(state.psi_ne_eval, state.n_e, method=ped_width_method) # density channel 1 - pedestal top
             state.ne_ped_width.append(float(pw))
             pedestal_height, pedestal_width, betan = state.feed_epednn(model=epednn_params['epednn_model'], psin_ped=pw, pres_gfile=epednn_params['pres_gfile'])    
