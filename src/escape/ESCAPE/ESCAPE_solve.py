@@ -28,6 +28,7 @@ def ESCAPE_solve(
     tanh_center_psiN = None, # psi_N, centre of the tanh n_e initial guess (converted to SI x for sc_params['tanh_center']); None keeps sc_params as is, >= 1 uses the tanh_center=None default
     psiN_pwg = None, # psi_N, pedestal top (1 - pedestal width) for the 'tanh_linear' n_e initial guess (converted to SI x for sc_params['x_pwg'])
     ped_width_method = 'tanh+grad', # helpers/ped_width_proxy method locating the first-iteration n_e pedestal top: 'tanh', 'grad', 'lin', 'tanh+grad', ..., 'all', or 'corner'
+    EPED_pw_only = True, # 'True' uses EPED-calculated pedestal width for all iterations after the first; 'False' uses a computed pedestal width for ne and EPED-calculated pedestal width for Te
     equil_params = None, # dictionary of required equilibrium parameters
     kprof_params = None, # dictionary of required kinetic profile (density, temperature) parameters
     quasineutral_flag = True,
@@ -107,7 +108,6 @@ def ESCAPE_solve(
         Z_eff = Z_eff,
         Z_i = Z_i, # Z of ions
         P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
-        # ne_x0 is not passed here: resolve_fixed_ne_bcs sets it below
         equil_params = equil_params, # dictionary of required equilibrium parameters
         kprof_params = kprof_params, # dictionary of required kinetic profile (density, temperature) parameters
         quasineutral_flag = quasineutral_flag,
@@ -171,6 +171,9 @@ def ESCAPE_solve(
     # Requested first-iteration guess, read before the loop overwrites
     # sc_params['initial_guess'] with 'state'
     initial_guess_0 = "tanh_linear" if sc_params.get('initial_guess') == "tanh_linear" else "tanh"
+
+    # Setup logging
+    state.ne_ped_width = []
 
     # ----------------------------- ESCAPE LOOP -----------------------------#
     for ESCAPE_iter in range(ESCAPE_iter_max):
@@ -254,13 +257,15 @@ def ESCAPE_solve(
             pw = ped_top_width(state.psi_ne_eval, state.n_e, method=ped_width_method) # 1 - pedestal top from proxy for first ESCAPE iteration
             print(f"First-iteration pedestal top ({ped_width_method}): psi_N = {1.0 - pw:.4f}")
             state.ped_width_method = ped_width_method
-            state.ped_width_proxy = float(pw)
-
+            state.ne_ped_width.append(float(pw))
             pedestal_height, pedestal_width, betan = state.feed_epednn(model=epednn_params['epednn_model'], psin_ped=pw, pres_gfile=epednn_params['pres_gfile'])    
-        else:
+        elif EPED_pw_only:
             pedestal_height_prev, pedestal_width_prev = pedestal_height, pedestal_width
-
             pedestal_height, pedestal_width, betan = state.feed_epednn(model=epednn_params['epednn_model'], psin_ped=pedestal_width_prev, pres_gfile=epednn_params['pres_gfile'])
+        elif not EPED_pw_only:
+            pw = ped_top_width(state.psi_ne_eval, state.n_e, method=ped_width_method) # density channel 1 - pedestal top
+            state.ne_ped_width.append(float(pw))
+            pedestal_height, pedestal_width, betan = state.feed_epednn(model=epednn_params['epednn_model'], psin_ped=pw, pres_gfile=epednn_params['pres_gfile'])    
 
         if ESCAPE_iter > 0:
             eped_tol = abs((pedestal_height - pedestal_height_prev) / pedestal_height_prev) + abs((pedestal_width - pedestal_width_prev) / pedestal_width_prev)
@@ -321,7 +326,10 @@ def ESCAPE_solve(
 
         
         # Update temperature state (include core profile); T_i follows T_e when T_rat_flag
-        state.set_kprof_params({'T_e': T_prof_keV, 'psin_Te': psi_N_Te_new})
+        if T_rat_flag:
+            state.set_kprof_params({'T_e': T_prof_keV, 'psin_Te': psi_N_Te_new})
+        else: 
+            raise NotImplementedError("ESCAPE_solve: T_rat_flag=False is not yet implemented; Ti is not yet supported through its profiles, only through T_rat.")
 
         # Store the new state and resave iteration
         sol['psi_Te_eval'] = state.psi_Te_eval
