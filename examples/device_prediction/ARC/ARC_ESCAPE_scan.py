@@ -5,6 +5,7 @@ import time
 import matplotlib.pyplot as plt
 import itertools
 import traceback
+import urllib.request
 
 from escape.ESCAPE.ESCAPE_solve import ESCAPE_solve
 from escape.epednn.epednn_call import load_epednn_model
@@ -16,7 +17,7 @@ from escape.helpers.parse_prof import kprof_load, read_digitized_profile
 # ---------------------- USER SPECIFY: Equilibrium input, profiles inputs, output structure ----------------------
 
 # Filepath to geqdsk equilibrium state and profiles
-mhd_fp = 'inputs/geqdsk-ARCv3a_fixedbdry'
+mhd_fp = 'https://zenodo.org/records/19498373/files/ARC_V3A_kinetic_tokamaker_800res.eqdsk'
 ne_fp = 'inputs/ARC_ne.csv'
 Te_fp = 'inputs/ARC_Te.csv'
 
@@ -117,7 +118,6 @@ if sc_params['model'] == '1D':
     sc_params.update({
         'eq6_form':"complete",
         'eq7_form':"complete",
-        'impurity_dilution':None, # 'carbon' or None
         'first_step':"auto",
         'D_TG_treatment':'implicit',
     })
@@ -143,7 +143,11 @@ manual_profs = {
 kprof_params = kprof_load(kprof_loc=kprof_loc, manual_profs=manual_profs)
 
 # Load in equilibrium: read_eqdsk dictionary (psirz, fpol, pres, ip, rzout, ...)
-equil_params = mhd_load(None, mhd_loc, mhd_fp)
+mhd_local_fp = 'inputs/ARC_V3A_kinetic_tokamaker_800res.eqdsk'
+if not os.path.exists(mhd_local_fp):
+    print(f'Downloading {mhd_fp} from Zenodo...', end=' ', flush=True)
+    urllib.request.urlretrieve(f'{mhd_fp}?download=1', 'inputs/ARC_V3A_kinetic_tokamaker_800res.eqdsk')
+equil_params = mhd_load(None, mhd_loc, mhd_local_fp)
 
 # Save profiles and equilibrium to output directory as a check
 fig,ax = plt.subplots()
@@ -224,6 +228,7 @@ for combo in itertools.product(alpha_crits, C_KBMs, De_chie_etgs, nFC_x0s, ncx_x
             epednn_params,
             Z_i = Z_i, # Z of ions
             Z_eff = Z_eff, 
+            impurity_dilution = None, # 'carbon' or None
             P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
             ped_width_method = ped_width_method, # first-iteration n_e pedestal top
             equil_params = equil_params, # dictionary of required equilibrium parameters

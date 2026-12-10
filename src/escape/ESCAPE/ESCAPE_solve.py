@@ -5,7 +5,6 @@ from scipy.interpolate import interp1d
 
 from escape.ESCAPE.ESCAPE_api import ESCAPE
 from escape.helpers.ped_width_proxy import ped_top_width, check_top_method
-from escape.helpers.elmfree_scalings import elmfree_scaling
 from escape.helpers.impurity_dilution import dilution_factor
 from escape.saarelma_connor import bc_ig_helpers as bcig
 
