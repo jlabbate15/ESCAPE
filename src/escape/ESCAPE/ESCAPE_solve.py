@@ -112,6 +112,8 @@ def ESCAPE_solve(
         raise NotImplementedError("ESCAPE_solve: quasineutral_flag=False is not yet implemented; n_i is not yet fully supported through its profiles, only through quasineutral_flag=True.")
     if Z_i != 1:
         raise NotImplementedError("ESCAPE_solve: Z_i != 1 is not yet implemented; n_i is not yet fully supported through its profiles, only through Z_i=1.")
+    if regime_flag not in ['PT H-mode']:
+        raise NotImplementedError(f"ESCAPE_solve: regime_flag={regime_flag} is not yet implemented.")
 
     state = ESCAPE(
         Z_eff = Z_eff,
@@ -328,14 +330,6 @@ def ESCAPE_solve(
         Te_core_keV = interp1d(psi_prev, Te_prev_keV, kind='linear', bounds_error=False, fill_value='extrapolate')(psi_core)
         psi_N_Te_new = np.concatenate([psi_core, psi_tanh])
         T_prof_keV = np.concatenate([Te_core_keV + T_e_offset, Te_tanh_eV / 1e3])
-
-        # -- -- -- -- -- -- ELM-free SCALING -- -- -- -- -- --
-        # Apply ELM-free regime scaling
-        if state.regime_flag == 'PT H-mode':
-            pass
-        else:
-            elmfree_scaling()
-
         
         # Update temperature state (include core profile); T_i follows T_e when T_rat_flag
         if T_rat_flag:
