@@ -6,6 +6,7 @@ from scipy.interpolate import interp1d
 from escape.ESCAPE.ESCAPE_api import ESCAPE
 from escape.helpers.ped_width_proxy import ped_top_width, check_top_method
 from escape.helpers.elmfree_scalings import elmfree_scaling
+from escape.helpers.impurity_dilution import dilution_factor
 from escape.saarelma_connor import bc_ig_helpers as bcig
 
 
@@ -23,8 +24,8 @@ def ESCAPE_solve(
     epednn_params,
     Z_eff = 1,
     Z_i = 1, # Z of ions
+    impurity_dilution = None, # currently supporting "carbon" (C6+) only; None assumes no impurities
     P_tot_e = None, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
-    ne_x0 = None, # deprecated: set n_e(x=0) as sc_params['ne_x0']; only None is accepted
     tanh_center_psiN = None, # psi_N, centre of the tanh n_e initial guess (converted to SI x for sc_params['tanh_center']); None keeps sc_params as is, >= 1 uses the tanh_center=None default
     psiN_pwg = None, # psi_N, pedestal top (1 - pedestal width) for the 'tanh_linear' n_e initial guess (converted to SI x for sc_params['x_pwg'])
     ped_width_method = 'tanh+grad', # helpers/ped_width_proxy method locating the first-iteration n_e pedestal top: 'tanh', 'grad', 'lin', 'tanh+grad', ..., 'all', or 'corner'
@@ -99,14 +100,23 @@ def ESCAPE_solve(
     the input profiles; see that function.
     """
     sc_params = {**SC_PARAM_DEFAULTS, **sc_params}  # caller's keys override defaults
-    if ne_x0 is not None:
-        raise ValueError("ESCAPE_solve(ne_x0=...) has moved: set n_e(x=0) as "
-                         "sc_params['ne_x0'] (m^-3) instead.")
     check_top_method(ped_width_method) # fail before the setup, not on the first EPEDNN call
+    if 'impurity_dilution' in sc_params:
+        raise ValueError("sc_params['impurity_dilution'] is no longer used: pass "
+                         "impurity_dilution to ESCAPE_solve instead.")
+
+    # Guards - Z_eff guard has been lifted
+    if not T_rat_flag:
+        raise NotImplementedError("ESCAPE_solve: T_rat_flag=False is not yet implemented; Ti is not yet fully supported through its profiles, only through T_rat.")
+    if not quasineutral_flag:
+        raise NotImplementedError("ESCAPE_solve: quasineutral_flag=False is not yet implemented; n_i is not yet fully supported through its profiles, only through quasineutral_flag=True.")
+    if Z_i != 1:
+        raise NotImplementedError("ESCAPE_solve: Z_i != 1 is not yet implemented; n_i is not yet fully supported through its profiles, only through Z_i=1.")
 
     state = ESCAPE(
         Z_eff = Z_eff,
         Z_i = Z_i, # Z of ions
+        impurity_dilution = impurity_dilution,
         P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
         equil_params = equil_params, # dictionary of required equilibrium parameters
         kprof_params = kprof_params, # dictionary of required kinetic profile (density, temperature) parameters
@@ -278,7 +288,7 @@ def ESCAPE_solve(
         #                          - tanh[2(psi - psi_mid)/Delta] }
         # On [psi_ped, 1] the tanh shape peaks at psi_ped; aT0 is fixed so
         # T(psi_ped) = Te_ped derived from EPED pedestal pressure (p_ped =
-        # 2 * ne_ped * Te_ped, Ti = Te, Zeff ~ 1).
+        # ne_ped * Te_ped * (1 + fd * T_rat), Ti = T_rat * Te, fd from dilution_factor).
         Delta = float(pedestal_width)
         psi_mid = 1.0 - 0.5 * Delta
         psi_ped = 1.0 - Delta
@@ -286,7 +296,8 @@ def ESCAPE_solve(
         T_sep_eV = float(np.asarray(state.T_e)[-1] * 1e3)  # keV -> eV
         eV_to_J = 1.602176634e-19
         if T_rat_flag:
-            Te_ped_eV = (float(pedestal_height) * 1.0e6 / ( (1+state.T_rat) * ne_ped_val)) / eV_to_J # assumes Ti = Te and Zeff ~ 1, p_ped = 2 * ne_ped * Te_ped
+            fd = dilution_factor(state.impurity_dilution, state.Z_eff, state.Z_i) # (n_i + n_imp) / n_e
+            Te_ped_eV = (float(pedestal_height) * 1.0e6 / ( (1+fd*state.T_rat) * ne_ped_val)) / eV_to_J # p_ped = ne_ped * Te_ped * (1 + fd * T_rat)
         else:
             raise NotImplementedError("ESCAPE_solve: T_rat_flag=False is not yet implemented; Ti is not yet supported through its profiles, only through T_rat.")  
         tanh_peak = 2.0 * np.tanh(1.0)  # shape-function maximum on [psi_ped, 1]

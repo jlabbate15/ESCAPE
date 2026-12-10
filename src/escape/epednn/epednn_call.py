@@ -4,6 +4,8 @@ from scipy.integrate import simpson
 from scipy import constants
 import os
 
+from escape.helpers.impurity_dilution import dilution_factor
+
 # EPEDNN.jl (EPED1 model). It is not in Julia's General registry, so juliapkg
 # installs it from GitHub, pinned to this commit. To move to a newer EPEDNN.jl,
 # change EPEDNN_REV to that commit hash (or a tag such as "v1.0.8").
@@ -111,7 +113,8 @@ class epednn_class:
             T_i_pres = interp1d(self.psi_Ti_eval,self.T_i, kind='linear', bounds_error=False, fill_value='extrapolate')(psi_N_plasma) * 1e3 # keV -> eV
             T_e_pres = interp1d(self.psi_Te_eval,self.T_e, kind='linear', bounds_error=False, fill_value='extrapolate')(psi_N_plasma) * 1e3 # keV -> eV
 
-            pressure = (n_i_pres * T_i_pres + n_e_pres * T_e_pres) * constants.e # Pa
+            fd = dilution_factor(self.impurity_dilution, self.Z_eff, self.Z_i) # (n_i + n_imp) / n_e
+            pressure = (fd * n_i_pres * T_i_pres + n_e_pres * T_e_pres) * constants.e # Pa
 
         # Volume average the pressure
         V_full_plasma = interp1d(self.psi_N_pres, self.V_plasma, kind='linear', bounds_error=False, fill_value='extrapolate')(psi_N_plasma)

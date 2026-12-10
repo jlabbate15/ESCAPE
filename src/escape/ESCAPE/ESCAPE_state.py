@@ -5,6 +5,8 @@ from scipy.integrate import simpson
 import matplotlib.pyplot as plt
 from matplotlib.path import Path as _MplPath
 
+from escape.helpers.impurity_dilution import dilution_factor
+
 
 class ESCAPE_state:
     """
@@ -23,6 +25,12 @@ class ESCAPE_state:
     ----------
     Z_i : int
         Z of ions
+    Z_eff : float
+        Effective charge
+    impurity_dilution : str or None
+        Impurity that dilutes the main ions: 'carbon' (C6+), or None for no
+        impurities. Sets the ion pressure n_i T_i -> fd n_e T_i, with fd from
+        helpers.impurity_dilution.dilution_factor
     P_tot_e : float
         Total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox, W
     ne_x0 : float
@@ -48,6 +56,7 @@ class ESCAPE_state:
         self,
         Z_i = 1, # Z of ions
         Z_eff = 1, # effective Z in plasma
+        impurity_dilution = None, # 'carbon' (C6+) or None (no impurities)
         P_tot_e = None, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
         ne_x0 = None, # m^-3, electron density at the separatrix (boundary condition, default is to use from profiles)        
         equil_params = None, # dictionary of required equilibrium parameters
@@ -101,6 +110,8 @@ class ESCAPE_state:
 
         self.Z_i = Z_i
         self.Z_eff = Z_eff
+        self.impurity_dilution = impurity_dilution
+        dilution_factor(impurity_dilution, Z_eff, Z_i) # fail now on a bad impurity_dilution or Z_eff
         self.e_i = Z_i * constants.e # C
         self.k_B = 1.38064852e-23 # J/K, Boltzmann constant
 

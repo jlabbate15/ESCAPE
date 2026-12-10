@@ -20,6 +20,7 @@ except Exception as _firedrake_import_err:
     _FIREDRAKE_IMPORT_ERR = _firedrake_import_err
 
 from escape.saarelma_connor import bc_ig_helpers as bcig
+from escape.helpers.impurity_dilution import dilution_factor
 
 
 # Conversion constant (eV -> J)
@@ -196,12 +197,14 @@ class OneDSolverMixin:
             "history":     history,
         }
 
-    def calc_D_KBM_average_sc(self, n_e_ped, x_ped, impurity_dilution=None, gate_mode="average"):
+    def calc_D_KBM_average_sc(self, n_e_ped, x_ped, gate_mode="average"):
         """KBM diffusivity on x_init from the pedestal-averaged Connor-Hastie
         alpha of ``n_e_ped`` on ``x_ped``, gated as a whole (Saarelma Eqs.
         24-25). ``gate_mode`` 'average' averages alpha over all of ``x_ped``;
         'steep_grad' averages it over [psin* - (1 - psin*), 1], with psin*
-        the steepest pressure gradient in 0.85 <= psin <= 1. Also sets
+        the steepest pressure gradient in 0.85 <= psin <= 1. The ion
+        pressure is diluted by self.impurity_dilution (set on the ESCAPE
+        state). Also sets
         alpha_bar_ped, alpha_frac_above, kbm_gate_on, alpha_local_ped and
         _D_KBM.
         """
@@ -219,16 +222,8 @@ class OneDSolverMixin:
         alpha_nodp = np.interp(x_ped, self.x_init, self._alpha_nodp_xinit)
 
         # Pa; neutral pressures neglected, quasi-neutral plasma assumed.
-        if impurity_dilution=="carbon":
-            fd = (6+1-self.Z_eff)/(6*1) # main ion charge = 1, carbon charge = 6
-            _pres = n_e_ped * (T_e + fd*T_i) * _EV2J
-        elif impurity_dilution is None:
-            _pres = n_e_ped * (T_e + T_i) * _EV2J
-        else:
-            raise ValueError(
-                f"impurity_dilution must be None or 'carbon', got "
-                f"{impurity_dilution!r}."
-            )
+        fd = dilution_factor(self.impurity_dilution, self.Z_eff, self.Z_i) # (n_i + n_imp) / n_e
+        _pres = n_e_ped * (T_e + fd*T_i) * _EV2J
         dpdx = np.gradient(_pres, x_ped)                     # Pa/m
         _alpha = alpha_nodp * dpdx                           # dimensionless
 
@@ -497,7 +492,6 @@ class OneDSolverMixin:
                        eq6_form="complete",
                        eq7_form="complete",
                        first_step="auto",
-                       impurity_dilution=None,
                        picard_max_it=50,
                        picard_rtol=1e-6,
                        picard_relax=1.0,
@@ -594,7 +588,6 @@ class OneDSolverMixin:
         # dne_method="Saarelma2023" also takes D_SOL from it; both are
         # refreshed from the previous iterate on every Picard iteration.
         self.calc_D_KBM_average_sc(ne_init, x_grid,
-                                   impurity_dilution=impurity_dilution,
                                    gate_mode=picard_gate_mode)
         D_KBM_frozen = self._D_KBM.copy()
         bcig.resolve_saarelma2023_neumann(self, nebcs, self.x_init,
@@ -787,7 +780,6 @@ class OneDSolverMixin:
             ne_prev_on_grid = np.interp(x_grid, x_prev, ne_prev)
             D_KBM_new = self.calc_D_KBM_average_sc(
                 ne_prev_on_grid, x_grid,
-                impurity_dilution=impurity_dilution,
                 gate_mode=picard_gate_mode,
             )
             gate_now = bool(self.kbm_gate_on)
