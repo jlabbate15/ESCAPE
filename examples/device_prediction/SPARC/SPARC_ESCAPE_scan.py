@@ -59,14 +59,13 @@ Z_i = 1 # Z of ions, not Zeff (Zeff and heating power are read from the POPCON t
 # Saarelma-Connor initialization parameters
 sc_params = {
     'psi_N_inner_boundary': 0.85, # normalized poloidal flux at the inner boundary (boundary condition); overridden by find_inner_boundary if nFC_threshold or nCX_threshold is set
-    'model': '1D',
-    'implementation': 'scipy',
+    'model': 'uncoupled',
 }
 
 # Saarelma-Connor free parameters
 nFC_x0s = np.array([1e15, 1e16])
 De_chie_etgs = np.array([0.001,0.01])
-if sc_params['model'] == '3D':
+if sc_params['model'] == 'coupled':
     ncx_x0_ratios = np.array([15])
 else:
     ncx_x0_ratios = np.array([1.0]) # Placeholder value, will be ignored if not 3D
@@ -92,40 +91,24 @@ sc_params.update({
     'dne_dx_neginf': None, # m^-4, 1D dn_e/dx(x=-inf); omit to read it off the input profile
 })
 
-# Saarelma-Connor scipy specific
-if sc_params['implementation'] == 'scipy':
-    sc_params.update({
-        'bvp_tol':1e-6,
-        'bvp_max_nodes':5000,
-    })
+# Saarelma-Connor solver
+sc_params.update({
+    'bvp_tol':1e-6,
+    'bvp_max_nodes':5000,
+})
 
-# Saarelma-Connor firedrake specific
-if sc_params['implementation'] == 'firedrake':
-    sc_params.update({
-        'fe_degree':2,
-        'grad_bc_tol':1e-8,
-        'grad_bc_max_it':25,
-        'grad_bc_seed':None,
-        'linear_solver':"lu",
-        'ksp_rtol':1e-8,
-        'ksp_max_it':200,
-    })
-
-# Saarelma-Connor 3D specific
-if sc_params['model'] == '3D':
+# Saarelma-Connor coupled specific
+if sc_params['model'] == 'coupled':
     sc_params.update({
         'nCX_ic':"scale nFC", # 'scale nFC' or 'solve' or 'state'
         'nFC_ic':"solve",
-        'neutrals_treatment':"fem", # only for firedrake (FEM)
-        'n_neutral_sub':4001, # only for firedrake (FEM)
     })
 
-# Saarelma-Connor 1D specific
-if sc_params['model'] == '1D':
+# Saarelma-Connor uncoupled specific
+if sc_params['model'] == 'uncoupled':
     sc_params.update({
         'eq6_form':"complete",
         'eq7_form':"complete",
-        'impurity_dilution':None, # 'carbon' or None
         'first_step':"auto",
         'D_TG_treatment':'implicit',
     })
@@ -254,6 +237,7 @@ for combo in itertools.product(alpha_crits, C_KBMs, De_chie_etgs, nFC_x0s, ncx_x
             epednn_params,
             Z_i = Z_i, # Z of ions
             Z_eff = Z_eff, 
+            impurity_dilution = None, # 'carbon' or None
             P_tot_e = P_tot_e, # W, total heating power given to electrons (can be assumed to be half the total heating power according to S. Saarelma et al 2023 Nucl. Fusion 63 052002), will be read from TokTox
             ped_width_method = ped_width_method, # first-iteration n_e pedestal top
             equil_params = equil_params, # dictionary of required equilibrium parameters

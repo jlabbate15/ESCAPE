@@ -8,18 +8,6 @@ from escape.adas.adas_ionisation import scd_adas
 from escape.adas.adas_cx import scx_adas
 from escape.radas.radas_rates import scd_radas, scx_radas
 from escape.ESCAPE.ESCAPE_state import ESCAPE_state
-try:
-    from firedrake import (
-        IntervalMesh, FunctionSpace, MixedFunctionSpace, Function,
-        TestFunctions, Constant, DirichletBC,
-        dx, ds, split, solve, assemble, SpatialCoordinate,
-        tanh as fd_tanh,
-    )
-    _FIREDRAKE_AVAILABLE = True
-    _FIREDRAKE_IMPORT_ERR = None
-except Exception as _firedrake_import_err:
-    _FIREDRAKE_AVAILABLE = False
-    _FIREDRAKE_IMPORT_ERR = _firedrake_import_err
 
 
 class SaarelmaConnorBase:
@@ -189,7 +177,7 @@ class SaarelmaConnorBase:
                 if hasattr(self, _attr):
                     delattr(self, _attr)
 
-        self.invalidate_firedrake_cache()
+        self.invalidate_grid_cache()
 
 
     def check_free_params(self, model):
@@ -197,21 +185,21 @@ class SaarelmaConnorBase:
 
         The model is undefined without all of its free parameters; catching
         it here gives a readable error instead of a ``None`` propagating into
-        ``construct_C_ETG`` or the KBM gate.  The 3D model needs one more
-        parameter (``ncx_x0_ratio``) than the 1D one.
+        ``construct_C_ETG`` or the KBM gate.  The coupled model needs one more
+        parameter (``ncx_x0_ratio``) than the uncoupled one.
 
         Parameters
         ----------
-        model : {'1D', '3D'}
+        model : {'uncoupled', 'coupled'}
             Which solver's free-parameter set to validate.
         """
-        if model == '3D':
+        if model == 'coupled':
             FREE_PARAM_NAMES = ("alpha_crit", "De_chie_etg", "C_KBM", "nFC_x0", "ncx_x0_ratio")
-        elif model == "1D":
+        elif model == "uncoupled":
             FREE_PARAM_NAMES = ("alpha_crit", "De_chie_etg", "C_KBM", "nFC_x0")
         else:
             raise ValueError(
-                f"Unknown model {model!r}; expected '1D' or '3D'."
+                f"Unknown model {model!r}; expected 'uncoupled' or 'coupled'."
             )
 
         missing = [n for n in FREE_PARAM_NAMES
@@ -233,7 +221,7 @@ class SaarelmaConnorBase:
         same thing everywhere.  Going through :meth:`update_free_params`
         (rather than assigning the attributes directly) is what keeps the
         derived quantities -- ``nCX_x0``, the inner-boundary thresholds, the
-        cached Firedrake objects -- consistent with the new values.
+        cached solver grids -- consistent with the new values.
 
         Parameters
         ----------
@@ -243,9 +231,9 @@ class SaarelmaConnorBase:
             further keyword accepted by :meth:`update_free_params` (e.g.
             ``psi_N_inner_boundary``, ``ne_x0``) may be included and is
             forwarded.  None skips the update and only validates.
-        model : {'1D', '3D'}
+        model : {'uncoupled', 'coupled'}
             Which solver's free-parameter set to validate against; passed
-            straight to :meth:`check_free_params`.  The 3D model additionally
+            straight to :meth:`check_free_params`.  The coupled model additionally
             requires ``ncx_x0_ratio``.
         """
         if free_params is not None:
@@ -463,9 +451,8 @@ class SaarelmaConnorBase:
         # Equilibrium-only coefficient for the Connor-Hastie alpha when
         # written in the dp/dx form (the chain rule absorbs the dx/dpsi
         # Jacobian).  Precomputed on the parent (sorted) self.x_init grid
-        # so that downstream Firedrake-DOF grids can use np.interp without
-        # ever needing np.gradient on a possibly unsorted DOF array.
-        # See calc_pressure_quantities and App. A.7 in the writeup.
+        # so that the solver grids can use np.interp without needing
+        # np.gradient.  See App. A.7 in the writeup.
         _dxdpsi_xinit = np.gradient(self.x_init, self.psi_pres)
         _dVdpsi_xinit = np.gradient(self.V_plasma, self.psi_pres)
         self._alpha_nodp_xinit = (
@@ -693,258 +680,27 @@ class SaarelmaConnorBase:
         nCX = np.maximum(flux_term + fc_term, 0.0)
         return nFC, nCX
     
-    def invalidate_firedrake_cache(self):
-        """Drop cached Firedrake meshes, coefficients, and linear solvers.
+    def invalidate_grid_cache(self):
+        """Drop the cached solver-grid setup (see _ensure_coefficient_grids).
 
         Called automatically by :meth:`update_free_params`.  Call manually
         after changing equilibrium inputs or other quantities that affect
         ``setup_solver_grids`` / ``calc_gradr``.
         """
-        self._fd_cache = {}
+        self._grid_cache = {}
 
-    def _plot_profiles(self, x_dofs, ne, nFC, nCX, title=""):
-        """Plot n_e, <n_FC>, <n_CX> vs x with a secondary psi_N axis on top.
-
-        Used as a diagnostic from ``solve_firedrake`` (gated on ``verbose``)
-        to visualise either the initial guess or any intermediate / final
-        profile triple.
-
-        Parameters
-        ----------
-        x_dofs : ndarray
-            Per-DOF x coordinates (m), unsorted (as stored in dat.data).
-        ne, nFC, nCX : ndarray
-            Profiles in the same DOF order as ``x_dofs`` (m^-3).
-        title : str
-            Figure suptitle.
-        """
-        # Sort by ascending x for clean line plots (DOF order is not guaranteed
-        # to be spatial).
-        sort_idx = np.argsort(x_dofs) # if setup correctly, this should not do anything
-        x_plot = x_dofs[sort_idx]
-        profiles = [ne[sort_idx], nFC[sort_idx], nCX[sort_idx]]
-        labels   = [r"$n_e$",
-                    r"$\langle n_{FC} \rangle$",
-                    r"$\langle n_{CX} \rangle$"]
-        colours  = ["tab:blue", "tab:orange", "tab:green"]
-
-        # x <-> psi_N mapping built off the parent grid (self.x_init is
-        # monotonically increasing toward the separatrix; self.psi_N_pres
-        # is the corresponding normalised poloidal flux).  Used by
-        # secondary_xaxis to render psi_N on top of each panel.
-        x_to_psiN = interp1d(self.x_init, self.psi_N_pres,
-                            kind='linear', bounds_error=False,
-                            fill_value='extrapolate')
-        psiN_to_x = interp1d(self.psi_N_pres, self.x_init,
-                            kind='linear', bounds_error=False,
-                            fill_value='extrapolate')
-
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4), constrained_layout=True)
-        if title:
-            fig.suptitle(title, fontsize=12)
-        for ax, prof, label, col in zip(axes, profiles, labels, colours):
-            ax.plot(x_plot, prof, lw=2, color=col)
-            ax.set_xlabel(r"$x$ (m)")
-            ax.set_ylabel(f"{label} (m$^{{-3}}$)")
-            ax.grid(True, alpha=0.3)
-            secax = ax.secondary_xaxis('top',
-                                    functions=(x_to_psiN, psiN_to_x))
-            secax.set_xlabel(r"$\psi_N$")
-        # plt.show()
-        plt.savefig(f'{title}.png')
-
-    @staticmethod
-    def _build_petsc_solver_parameters(linear_solver="lu",
-                                    ksp_rtol=1e-8,
-                                    ksp_max_it=200):
-        """PETSc options for SNES ``solve(F == 0, ...)`` (full Newton path)."""
-        linear_solver = str(linear_solver).lower()
-        if linear_solver not in ("lu", "gamg"):
-            raise ValueError(
-                f"linear_solver must be 'lu' or 'gamg', got {linear_solver!r}."
-            )
-
-        params = {
-            "snes_type": "newtonls",
-            "snes_max_it": 50,
-            "snes_atol": 1.0e-8,
-            "snes_rtol": 1.0e-8,
-            "snes_linesearch_type": "bt",
-            "mat_type": "aij",
-        }
-
-        if linear_solver == "lu":
-            params.update({
-                "ksp_type": "preonly",
-                "pc_type": "lu",
-            })
-        else:
-            params.update({
-                "ksp_type": "gmres",
-                "ksp_rtol": float(ksp_rtol),
-                "ksp_max_it": int(ksp_max_it),
-                "ksp_gmres_restart": 30,
-                "pc_type": "gamg",
-                "mg_levels_ksp_type": "richardson",
-                "mg_levels_pc_type": "sor",
-                "mg_levels_ksp_max_it": 5,
-            })
-
-        return params
-
-    def _ensure_firedrake_coefficient_grids(self, x_res, force=False):
+    def _ensure_coefficient_grids(self, x_res, force=False):
         """Run ``form_factor`` + ``setup_solver_grids`` once per ``x_res``."""
         key = int(x_res)
-        if force or self._fd_cache.get("x_res") != key:
+        if force or self._grid_cache.get("x_res") != key:
             self.setup_solver_grids()
             self.form_factor(type='FC',x=self.x_init)
             self.form_factor(type='cx',x=self.x_init)
-            self._fd_cache["x_res"] = key
-
-    def calc_pressure_quantities(self, n_e, average_alpha_pedestal=True):
-        """Pressure, ``alpha``, and ``D_KBM`` on the ``x_dofs`` (from separatrix to x_inner) grid.
-
-        When ``average_alpha_pedestal`` is True (default), use the mean of
-        local ``alpha`` over the pedestal ``x in [x_inner, 0]`` in Eq.~(25)
-        instead of a flux-surface-local ``alpha``.
-
-        Implementation notes
-        --------------------
-        ``self._fd_cache["x_dofs"]`` is the per-DOF x coordinate as stored by
-        Firedrake; for ``CG_p`` with ``p>=2`` the DOFs are grouped by entity
-        (vertices first, then cell interiors) and so the array is **not**
-        monotonic in space.  ``np.gradient`` interprets consecutive samples
-        as adjacent in x, so we must sort to spatial order before any
-        finite-difference call and unsort the outputs that are subsequently
-        written into ``Function.dat.data`` (which expects DOF order).
-
-        The equilibrium-only piece of ``alpha_nodp`` is precomputed on the
-        parent ``self.x_init`` grid in :meth:`setup_solver_grids`; here we
-        only need ``np.interp`` (which does not require its first argument
-        to be sorted).  The single ``np.gradient`` left at runtime is
-        ``dpdx``, whose dependence on ``n_e`` forces the sort.
-        """
-        x_dofs_arr = self._fd_cache["x_dofs"]
-        sort_idx = np.argsort(x_dofs_arr)
-        unsort_idx = np.argsort(sort_idx) # inverse permutation: a[sort][unsort] == a
-        x = x_dofs_arr[sort_idx]
-        n_e_sorted = np.asarray(n_e)[sort_idx]
-
-        # All quantities below are evaluated in sorted-x (spatial) order.
-        T_e = np.interp(x, self.x_init, self.T_e_pres)
-        T_i = np.interp(x, self.x_init, self.T_i_pres)
-        self.T_e_xdofs = T_e
-        G_KBM_grid = self.C_KBM * (self.c_s * self.rho_s**2) / self.a # on psi_Te_eval/x_init grid
-        G_KBM = np.interp(x, self.x_init, G_KBM_grid)
-        alpha_nodp = np.interp(x, self.x_init, self._alpha_nodp_xinit)
-
-        _pres = n_e_sorted * (T_e + T_i) * 1.60218e-19 # Pa = J/m^3, neglecting neutral pressures and assuming quasi-neutral plasma
-        dpdx = np.gradient(_pres, x) # x is now monotonic
-        _alpha = alpha_nodp * dpdx # standard Connor-Hastie alpha, sorted-x order
-
-        if average_alpha_pedestal:
-            alpha_bar = float(np.mean(_alpha))
-            self.alpha_bar_ped = alpha_bar
-            gate = alpha_bar > self.alpha_crit
-            D_KBM_sorted = np.where(gate, (alpha_bar - self.alpha_crit) * G_KBM, 0.0)
-            A_KBM_sorted = np.where(gate, -G_KBM * self.alpha_crit, 0.0)
-            B_KBM_sorted = np.where(gate, G_KBM * alpha_nodp, 0.0)
-        else:
-            gate = _alpha > self.alpha_crit
-            D_KBM_sorted = np.where(gate, (_alpha - self.alpha_crit) * G_KBM, 0.0)
-            A_KBM_sorted = np.where(gate, -G_KBM * self.alpha_crit, 0.0)
-            B_KBM_sorted = np.where(gate, G_KBM * alpha_nodp, 0.0)
-
-        # Outputs assigned to Firedrake Function.dat.data in solve_coupled
-        # must be in DOF order: undo the sort.
-        self._D_KBM = D_KBM_sorted[unsort_idx]
-        self._A_KBM = A_KBM_sorted[unsort_idx]
-        self._B_KBM = B_KBM_sorted[unsort_idx]
-
-        # Diagnostic attributes; keep DOF order so they line up with x_dofs.
-        self.G_KBM = G_KBM[unsort_idx]
-        self.alpha_nodp = alpha_nodp[unsort_idx]
-        self.pres = _pres[unsort_idx]
-
-    def _firedrake_mesh_key(self, x_left, mesh_n, fe_degree):
-        return (round(float(x_left), 12), int(mesh_n), int(fe_degree))
+            self._grid_cache["x_res"] = key
 
     def construct_C_ETG(self): # on x_init grid
         DeltaT_e = np.gradient(self.T_e_pres * (1.60218e-19), self.x_init) # gradient in J/m, T_e_pres is in eV
         self.C_ETG = self.De_chie_etg * self.P_tot_e / (self.S_plasma * abs(DeltaT_e)) # evaluated at x_init
-
-    def _ne_on_parent_grid(self, ne_mesh_data):
-        """Interpolate FE ``n_e`` DOF values onto ``self.x_init``."""
-        x_dofs = self._fd_cache["x_dofs"]
-        order = np.argsort(x_dofs)
-        return np.interp(
-            self.x_init, x_dofs[order], ne_mesh_data[order],
-            left=np.nan, right=np.nan,
-        )
-
-    def _ensure_firedrake_discretization(self, x_left, mesh_n, fe_degree, force=False):
-        """Build or reuse mesh, spaces, and coefficient Functions on the mesh."""
-        mesh_key = self._firedrake_mesh_key(x_left, mesh_n, fe_degree)
-        if (not force
-                and self._fd_cache.get("mesh_key") == mesh_key
-                and "mesh" in self._fd_cache):
-            return (
-                self._fd_cache["mesh"],
-                self._fd_cache["V"],
-                self._fd_cache["W"],
-                self._fd_cache["x_dofs"],
-                self._fd_cache["g_fd"],
-                self._fd_cache["Si_fd"],
-                self._fd_cache["Scx_fd"],
-                self._fd_cache["Vcx_fd"],
-            )
-
-        mesh = IntervalMesh(mesh_n, x_left, 0.0)
-        V = FunctionSpace(mesh, "CG", fe_degree)
-        W = MixedFunctionSpace([V, V, V])
-
-        x_coord_func = Function(V).interpolate(SpatialCoordinate(mesh)[0])
-        x_dofs = x_coord_func.dat.data.copy() # value of x at each finite element node
-
-        def _make_func(arr, name=""): # interpolate from self.x_init to x_dofs
-            f = Function(V, name=name)
-            f.dat.data[:] = np.interp(x_dofs, self.x_init, arr)
-            return f
-
-        g_fd = _make_func(self.gradr2_fsa, "gradr2_fsa")
-        Si_fd = _make_func(self.S_i_pres, "S_i")
-        Scx_fd = _make_func(self.S_cx_pres, "S_cx")
-        Vcx_fd = _make_func(abs(self.V_cx_pres), "V_cx")
-
-        self._fd_cache.pop("u", None)
-        self._fd_cache.pop("u_prev", None)
-        self._fd_cache.update({
-            "mesh_key": mesh_key,
-            "mesh": mesh,
-            "V": V,
-            "W": W,
-            "x_dofs": x_dofs,
-            "g_fd": g_fd,
-            "Si_fd": Si_fd,
-            "Scx_fd": Scx_fd,
-            "Vcx_fd": Vcx_fd,
-        })
-        return mesh, V, W, x_dofs, g_fd, Si_fd, Scx_fd, Vcx_fd
-
-    def _get_or_create_mixed_solution(self, W, force=False):
-        """Return cached ``(u, u_prev)`` on ``W``, or allocate new Functions."""
-        if (not force
-                and self._fd_cache.get("W") is W
-                and "u" in self._fd_cache
-                and "u_prev" in self._fd_cache):
-            return self._fd_cache["u"], self._fd_cache["u_prev"]
-
-        u = Function(W, name="u")
-        u_prev = Function(W, name="u_prev")
-        self._fd_cache["W"] = W
-        self._fd_cache["u"] = u
-        self._fd_cache["u_prev"] = u_prev
-        return u, u_prev
 
     def fsa(self,A,flux_surfaces='T_e'):
         """Flux surface average a quantity as defined by ⟨A⟩= int(R^2Adθ)/ int(R^2dθ) in S. Saarelma et al 2023 Nucl. Fusion 63 052002
@@ -1044,20 +800,14 @@ class SaarelmaConnorBase:
     # Unified Saarelma-Connor solver interface
     # ------------------------------------------------------------------
 
-    #: Public model name -> the solver entry point it dispatches to.
+    #: Model name -> the solver entry point it dispatches to.
     _MODEL_ENTRY_POINTS = {
-        '3D': 'solve_coupled_nondim',   # coupled n_e / n_FC / n_CX
-        '1D': 'solve_sc',               # original single-equation n_e model
-    }
-
-    #: Accepted spellings of the model names, lower-cased.
-    _MODEL_ALIASES = {
-        '3d': '3D', 'coupled': '3D', 'nondim': '3D',
-        '1d': '1D', 'sc': '1D', 'simplified': '1D',
+        'coupled': 'solve_coupled',      # coupled n_e / n_FC / n_CX
+        'uncoupled': 'solve_uncoupled',  # original single-equation n_e model
     }
 
     #: Optional per-solver attributes copied into result['diagnostics'].
-    #: Read with getattr(..., None), so an attribute a given backend never
+    #: Read with getattr(..., None), so an attribute a given solver never
     #: sets simply comes back as None.
     _RESULT_DIAGNOSTIC_ATTRS = (
         'picard_info', 'kbm_info', 'grad_bc_info',
@@ -1069,133 +819,77 @@ class SaarelmaConnorBase:
 
     @classmethod
     def _normalise_model(cls, model):
-        """Map a user-supplied model name onto ``'1D'`` or ``'3D'``."""
+        """Map a user-supplied model name onto ``'uncoupled'`` or ``'coupled'``."""
         key = str(model).strip().lower()
-        try:
-            return cls._MODEL_ALIASES[key]
-        except KeyError:
+        if key not in cls._MODEL_ENTRY_POINTS:
             raise ValueError(
-                f"model must be one of '1D' (aliases: 'sc', 'simplified') or "
-                f"'3D' (aliases: 'coupled', 'nondim'); got {model!r}."
-            ) from None
-
-    @staticmethod
-    def _check_implementation(implementation):
-        """Validate and normalise the discretisation backend flag."""
-        s = str(implementation).strip().lower()
-        if s not in ("firedrake", "scipy"):
-            raise ValueError(
-                f"implementation must be 'firedrake' or 'scipy', got "
-                f"{implementation!r}."
+                f"model must be 'uncoupled' or 'coupled'; got {model!r}."
             )
-        return s
+        return key
 
-    #: Arguments of ``solve_coupled_nondim`` that only its scipy backend
-    #: reads (the Firedrake path never touches them).
-    _SCIPY_ONLY_3D_KWARGS = frozenset({'bvp_tol', 'bvp_max_nodes', 'ivp_method',
-                                       'ivp_rtol', 'ivp_atol', 'ne_floor'})
-
-    def _solve_signature_owners(self, model, backend=None):
-        """Methods whose signatures define the kwargs accepted by `model`.
-
-        The authority is the concrete backend: ``solve_sc_scipy`` /
-        ``solve_sc_firedrake`` for 1D, ``solve_coupled_nondim_scipy`` /
-        ``solve_coupled_nondim`` for 3D.  ``solve_coupled_nondim`` also
-        declares the scipy-only arguments (it forwards them), so those are
-        removed in :meth:`_accepted_solve_kwargs`.  With ``backend=None``
-        every backend of the model is returned.
-        """
-        owners = {
-            ('1D', 'firedrake'): ['solve_sc_firedrake'],
-            ('1D', 'scipy'): ['solve_sc_scipy'],
-            ('3D', 'firedrake'): ['solve_coupled_nondim'],
-            ('3D', 'scipy'): ['solve_coupled_nondim_scipy'],
-        }
-        if backend is None:
-            names = owners[(model, 'firedrake')] + owners[(model, 'scipy')]
-        else:
-            names = owners[(model, self._check_implementation(backend))]
-        return [getattr(self, name) for name in names if hasattr(self, name)]
-
-    def _accepted_solve_kwargs(self, model, backend=None):
-        """Keyword names that have an effect for `model` (optionally a single
-        backend)."""
-        accepted = set()
-        for method in self._solve_signature_owners(model, backend):
-            for name, param in inspect.signature(method).parameters.items():
+    def _accepted_solve_kwargs(self, model):
+        """Keyword names that the solver of `model` accepts."""
+        method = getattr(self, self._MODEL_ENTRY_POINTS[model])
+        return {name for name, param in inspect.signature(method).parameters.items()
                 if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                  inspect.Parameter.KEYWORD_ONLY):
-                    accepted.add(name)
-        if model == '3D' and backend is not None and \
-                self._check_implementation(backend) == 'firedrake':
-            accepted -= self._SCIPY_ONLY_3D_KWARGS
-        accepted.discard('implementation')  # set by solve_scmodel itself
-        return accepted
+                                  inspect.Parameter.KEYWORD_ONLY)}
 
-    def _filter_solve_kwargs(self, model, backend, kwargs):
-        """Drop kwargs that have no effect on the chosen model/backend,
-        printing which ones were dropped and why (on the first call on this
-        instance only, so an ESCAPE loop does not repeat it every iteration).
+    def _filter_solve_kwargs(self, model, kwargs):
+        """Drop kwargs that have no effect on the chosen model, printing which
+        ones were dropped and why (on the first call on this instance only,
+        so an ESCAPE loop does not repeat it every iteration).
 
         This lets one parameter dict (e.g. ``sc_params`` in ESCAPE_solve,
         which also holds the ``init_saarelmaconnor`` settings and the
-        arguments of the other model/backend) drive any solver.
+        arguments of the other model) drive either solver.
 
         Returns
         -------
         dict
             The kwargs the chosen solver will actually use.
         """
-        accepted = self._accepted_solve_kwargs(model, backend)
+        accepted = self._accepted_solve_kwargs(model)
         unused = sorted(set(kwargs) - accepted)
         if not unused:
             return dict(kwargs)
 
-        other = '1D' if model == '3D' else '3D'
+        other = 'uncoupled' if model == 'coupled' else 'coupled'
         other_accepted = self._accepted_solve_kwargs(other)
-        this_model_accepted = self._accepted_solve_kwargs(model)
 
         if not getattr(self, '_unused_solve_kwargs_reported', False):
             detail = []
             for name in unused:
-                if name in this_model_accepted:
-                    detail.append(f"{name} (only for the other implementation)")
-                elif name in other_accepted:
+                if name in other_accepted:
                     detail.append(f"{name} (only for model={other!r})")
                 else:
                     detail.append(f"{name} (not a solver argument)")
-            print(f"solve_scmodel(model={model!r}, implementation={backend!r}): "
+            print(f"solve_scmodel(model={model!r}): "
                   f"not using {', '.join(detail)}")
             self._unused_solve_kwargs_reported = True
 
         return {k: v for k, v in kwargs.items() if k in accepted}
 
-    def solve_scmodel(self, model, implementation, **kwargs):
-        """Solve the pedestal problem with the chosen physics model and
-        discretisation backend.
+    def solve_scmodel(self, model, **kwargs):
+        """Solve the pedestal problem with the chosen physics model.
 
         Parameters
         ----------
-        model : {'3D', '1D'}
-            ``'3D'`` (aliases ``'coupled'``, ``'nondim'``) solves the
-            coupled three-equation system for n_e, n_FC and n_CX via
-            :meth:`solve_coupled_nondim`.  ``'1D'`` (aliases ``'sc'``,
-            ``'simplified'``) solves the original single-equation
-            Saarelma-Connor model for n_e via :meth:`solve_sc`.
-
-            Note this counts *equations*, not spatial dimensions: both
-            models are one-dimensional in space.
-        implementation : {'firedrake', 'scipy'}
-            Discretisation backend, for either model.
+        model : {'uncoupled', 'coupled'}
+            ``'coupled'`` solves the coupled three-equation system for n_e,
+            n_FC and n_CX via :meth:`solve_coupled`.  ``'uncoupled'`` solves
+            the original single-equation Saarelma-Connor model for n_e via
+            :meth:`solve_uncoupled`, with the neutrals recovered afterwards.
+            Both are solved in non-dimensional form with scipy.
         free_params : dict, optional (in ``**kwargs``)
             Free parameters (``alpha_crit``, ``C_KBM``, ``De_chie_etg``,
-            ``nFC_x0``, and ``ncx_x0_ratio`` for 3D).  Set on the state via
-            :meth:`update_free_params` before dispatching, so they need not
-            have been set earlier; the solver then validates them.
+            ``nFC_x0``, and ``ncx_x0_ratio`` for the coupled model).  Set on
+            the state via :meth:`update_free_params` before dispatching, so
+            they need not have been set earlier; the solver then validates
+            them.
         **kwargs
             Passed to the chosen solver.  Arguments that have no effect on
-            the chosen model/implementation are dropped, and their names
-            printed; see :meth:`_filter_solve_kwargs`.
+            the chosen model are dropped, and their names printed; see
+            :meth:`_filter_solve_kwargs`.
 
         Returns
         -------
@@ -1203,7 +897,6 @@ class SaarelmaConnorBase:
             See :meth:`_build_result_dict`.
         """
         model = self._normalise_model(model)
-        implementation = self._check_implementation(implementation)
         kwargs = dict(kwargs)
 
         # Initialise the free parameters here rather than in the solver's
@@ -1212,21 +905,11 @@ class SaarelmaConnorBase:
         if free_params is not None:
             self.update_free_params(**free_params)
 
-        kwargs = self._filter_solve_kwargs(model, implementation, kwargs)
+        kwargs = self._filter_solve_kwargs(model, kwargs)
+        solver = getattr(self, self._MODEL_ENTRY_POINTS[model])
+        return solver(**kwargs)
 
-        entry_point = self._MODEL_ENTRY_POINTS[model]
-        try:
-            solver = getattr(self, entry_point)
-        except AttributeError:
-            raise AttributeError(
-                f"{type(self).__name__} has no {entry_point!r}; model="
-                f"{model!r} needs the corresponding solver mixin. Build the "
-                f"model from escape.saarelma_connor.saarelma_connor_api.saarelma_connor."
-            ) from None
-
-        return solver(implementation=implementation, **kwargs)
-
-    def _build_result_dict(self, model, implementation):
+    def _build_result_dict(self, model):
         """Assemble the common result dictionary returned by every solver.
 
         Both models fill the same keys, so callers parse one schema
@@ -1234,15 +917,13 @@ class SaarelmaConnorBase:
 
         Parameters
         ----------
-        model : {'1D', '3D'}
+        model : {'uncoupled', 'coupled'}
             Which model produced the solution currently on the instance.
-        implementation : {'firedrake', 'scipy'}
-            Which backend produced it.
 
         Returns
         -------
         dict
-            ``model``, ``implementation`` : str
+            ``model`` : str
 
             ``x`` : ndarray
                 Radial grid (m), zero at the separatrix.
@@ -1250,23 +931,23 @@ class SaarelmaConnorBase:
                 Electron density (m^-3) and its gradient (m^-4) on ``x``.
             ``nFC``, ``nCX`` : ndarray
                 Franck-Condon and charge-exchange neutral densities
-                (m^-3) on ``x``.  Solved as unknowns by the 3D model;
-                derived from the converged n_e by the 1D model.
+                (m^-3) on ``x``.  Solved as unknowns by the coupled model;
+                derived from the converged n_e by the uncoupled model.
             ``T_e_pres``, ``psi_N_pres`` : ndarray
                 Electron temperature and normalised flux of the input
                 profiles, passed through for downstream convenience.
             ``diagnostics`` : dict
                 Per-solver extras (Picard/KBM/shooting info, the
-                non-dimensional profiles); entries the backend never set
+                non-dimensional profiles); entries the solver never set
                 are ``None``.
         """
         x = np.asarray(self.x_sol, dtype=float)
         ne = np.asarray(self.ne_sol, dtype=float)
 
         # Branch on `model` rather than on which attributes happen to
-        # exist: solving 1D on an instance that previously ran 3D would
+        # exist: solving uncoupled on an instance that previously ran coupled would
         # otherwise pick up that run's stale nFC_sol / nCX_sol.
-        if model == '3D':
+        if model == 'coupled':
             nFC = np.asarray(self.nFC_sol, dtype=float)
             nCX = np.asarray(self.nCX_sol, dtype=float)
             # The coupled solver does not carry the gradient as an unknown.
@@ -1286,7 +967,6 @@ class SaarelmaConnorBase:
 
         self.result = {
             'model': model,
-            'implementation': str(implementation),
             'x': x,
             'ne': ne,
             'dne_dx': dne_dx,

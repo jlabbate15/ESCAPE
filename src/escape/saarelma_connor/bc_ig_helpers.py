@@ -1,11 +1,10 @@
 """Master electron-density boundary-condition and initial-guess helpers.
 
-Every Saarelma--Connor solver in this repository -- the original
-one-equation state (``solver_sc.saarelma_connor_sc.solve_sc_scipy`` and
-``.solve_sc_firedrake``) and the coupled three-equation state
-(``solver_nondim.saarelma_connor_nondim.solve_coupled_nondim`` and
-``.solve_coupled_nondim_scipy``) -- resolves its n_e boundary conditions
-and builds its n_e initial guess *here*, so the four cannot drift apart.
+Both Saarelma--Connor solvers in this repository -- the original
+one-equation (uncoupled) model, ``solver_uncoupled.solve_uncoupled``, and the
+coupled three-equation model, ``solver_coupled.solve_coupled`` -- resolve
+their n_e boundary conditions and build their n_e initial guess *here*, so
+the two cannot drift apart.
 
 What a solver receives
 ======================
@@ -222,7 +221,7 @@ class NeBCs:
                      else f"{self.D_sol:.3e} m^2/s")
             out += (f"{prefix}tau_par          = {self.tau_par:.3e} s\n"
                     f"{prefix}D_SOL = D_ped(0) = {D_sol}  "
-                    f"(initial guess; solve_sc_scipy refreshes it per Picard it)\n")
+                    f"(initial guess; solve_uncoupled refreshes it per Picard it)\n")
         return out + (
             f"{prefix}ne(x_inner)      = {self.ne_inner_guess:.3e} m^-3  "
             f"(initial guess only, {self.ne_inner_origin})"
@@ -240,7 +239,7 @@ def check_picard_relax(picard_relax):
     iterations, then relax = 0.5 to iteration 30, then 0.2 (damping
     1 - relax = 0, 0.5, 0.8).  ``relax_at(it)`` gives the value for
     iteration ``it``; ``spec`` is a JSON-friendly copy for kbm_info.
-    Shared by the 1D and 3D solvers.
+    Shared by the uncoupled and coupled solvers.
     """
     if np.isscalar(picard_relax):
         schedule = [(1, float(picard_relax))]
@@ -559,7 +558,7 @@ def resolve_saarelma2023_neumann(state, bcs, x_D_KBM, D_KBM,
         D_SOL = D_ped(0) = D_NEO(0) + D_KBM(0) + C_ETG(0) / n_e(0).
 
     Solvers call this with the D_KBM built from the n_e initial guess
-    before the KBM Picard loop.  ``solve_sc_scipy`` calls it again on
+    before the KBM Picard loop.  ``solve_uncoupled`` calls it again on
     every Picard iteration with the refreshed D_KBM, so D_SOL evolves
     with the iterates; the other solvers keep it frozen for the whole
     solve.  A no-op for the other methods.
@@ -719,10 +718,8 @@ def build_neutral_initial_guess(state, x_grid, ne_init,
     """SI neutral initial guesses ``(nFC_init, nCX_init)`` in m^-3 on
     ``x_grid`` (m), for a given electron-density guess ``ne_init``.
 
-    Shared by both discretisations of the coupled three-equation state
-    (``solve_coupled_nondim`` and ``solve_coupled_nondim_scipy``) so the
-    two cannot drift apart, exactly as
-    :func:`build_ne_initial_guess` is shared for n_e.
+    Used by the coupled three-equation solver (``solve_coupled``), as
+    :func:`build_ne_initial_guess` is for n_e.
 
     Parameters
     ----------
@@ -902,7 +899,7 @@ def resolve_integration_constant(state, dne_dx_neginf=None):
 
 
 def resolve_fixed_ne_bcs(state, sc_params, model):
-    """Resolve n_e(0), the Neumann dn_e/dx and (1D) dn_e/dx(x=-inf) once, to be
+    """Resolve n_e(0), the Neumann dn_e/dx and (uncoupled) dn_e/dx(x=-inf) once, to be
     held fixed through the ESCAPE loop.  Each is the user's value if given,
     else read off the input n_e profile on its own psi_N points (dn_e/dpsi_N
     by ``np.gradient``, edge_order=2, times dpsi_N/dx of the solver grid).
@@ -917,8 +914,8 @@ def resolve_fixed_ne_bcs(state, sc_params, model):
         default, or 'user'), ``dne_dx_bc``, ``dne_dx_neginf``.
         Popped: ``ne_x0`` (m^-3; default the profile at psi_N = 1) and
         ``psi_N_dne_dx_neginf`` (default ``psi_N_inner_boundary``).
-    model : {'1D', '3D'}
-        Normalised model name; 3D has no dn_e/dx(x=-inf).
+    model : {'uncoupled', 'coupled'}
+        Normalised model name; the coupled model has no dn_e/dx(x=-inf).
 
     Returns
     -------
@@ -962,9 +959,9 @@ def resolve_fixed_ne_bcs(state, sc_params, model):
             "give either sc_params['dne_dx_neginf'] (the value) or "
             "sc_params['psi_N_dne_dx_neginf'] (where to read it off the given "
             "n_e profile), not both.")
-    if model == '3D' and (C_user is not None or psi_C_user is not None):
+    if model == 'coupled' and (C_user is not None or psi_C_user is not None):
         raise ValueError("dne_dx_neginf / psi_N_dne_dx_neginf only apply to "
-                         "model='1D'; the 3D model has no integration constant "
+                         "model='uncoupled'; the coupled model has no integration constant "
                          "dn_e/dx(x=-inf).")
 
     ne_x0 = sc_params.pop('ne_x0', None)
@@ -1003,8 +1000,8 @@ def resolve_fixed_ne_bcs(state, sc_params, model):
     else:
         dne_dx_bc, bc_src = _input_gradient_at(state, psi_bc), 'input profiles'
 
-    # dn_e/dx(x=-inf), 1D only
-    if model != '1D':
+    # dn_e/dx(x=-inf), uncoupled only
+    if model != 'uncoupled':
         dne_dx_neginf, C_src, psi_C = None, None, None
     elif C_user is not None:
         dne_dx_neginf, C_src, psi_C = float(C_user), 'user', None
@@ -1035,7 +1032,7 @@ def check_fixed_ne_bcs(state, fixed, model, ESCAPE_iter):
         'dne_method': state.ne_bcs.method,
         'dne_dx_bc': float(state.ne_bcs.dne_dx),
     }
-    if model == '1D':
+    if model == 'uncoupled':
         imposed['dne_dx_neginf'] = float(state.dne_dx_neginf)
     bad = [f"{k} = {v!r} (fixed {fixed[k]!r})" for k, v in imposed.items()
            if v != fixed[k]]

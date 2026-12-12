@@ -14,7 +14,6 @@ build-backend = "setuptools.build_meta"
 #   pip install -e ".[oft]"           - OpenFUSIONToolkit, for escape.helpers g-file loading
 #
 # Install these separately when you need them:
-#   firedrake          - 3D model, or implementation='firedrake'
 #   omfit_classes      - escape.helpers profile loading
 
 [project]

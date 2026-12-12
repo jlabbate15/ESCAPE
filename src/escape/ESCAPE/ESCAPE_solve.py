@@ -93,7 +93,7 @@ def ESCAPE_solve(
 
     Notes
     -----
-    All n_e boundary values (n_e(0), the Neumann dn_e/dx, 1D dn_e/dx(x=-inf))
+    All n_e boundary values (n_e(0), the Neumann dn_e/dx, uncoupled dn_e/dx(x=-inf))
     are fixed once before the loop by bc_ig_helpers.resolve_fixed_ne_bcs,
     from sc_params (ne_x0, dne_dx_bc, dne_dx_neginf, psi_N_dne_dx_neginf) or
     the input profiles; see that function.
@@ -113,6 +113,8 @@ def ESCAPE_solve(
         raise NotImplementedError("ESCAPE_solve: Z_i != 1 is not yet implemented; n_i is not yet fully supported through its profiles, only through Z_i=1.")
     if regime_flag not in ['PT H-mode']:
         raise NotImplementedError(f"ESCAPE_solve: regime_flag={regime_flag} is not yet implemented.")
+    if sc_params['model'] not in ['uncoupled']:
+        raise NotImplementedError(f"ESCAPE_solve: model={sc_params['model']} is not yet implemented (or ready for use).")
 
     state = ESCAPE(
         Z_eff = Z_eff,
@@ -139,16 +141,17 @@ def ESCAPE_solve(
     # every solve imposes these values as given, whatever their source
     sc_params['dne_method'] = ne_bcs_fixed['dne_method']
     sc_params['dne_dx_bc'] = ne_bcs_fixed['dne_dx_bc']
-    if sc_model == '1D':
+    if sc_model == 'uncoupled':
         sc_params['dne_dx_neginf'] = ne_bcs_fixed['dne_dx_neginf']
     C_where = ("" if ne_bcs_fixed['psi_N_dne_dx_neginf'] is None
-               else f"psi_N = {ne_bcs_fixed['psi_N_dne_dx_neginf']:.4f}, ")
-    C_msg = ("" if sc_model != '1D' else
-             f", dn_e/dx(x=-inf) = {ne_bcs_fixed['dne_dx_neginf']:.4e} m^-4 "
+               else f"read at psi_N = {ne_bcs_fixed['psi_N_dne_dx_neginf']:.4f}, ")
+    C_msg = ("" if sc_model != 'uncoupled' else
+             f"\n  dn_e/dx(x=-inf)       = {ne_bcs_fixed['dne_dx_neginf']:.4e} m^-4 "
              f"({C_where}{ne_bcs_fixed['dne_dx_neginf_source']})")
-    print(f"Fixed n_e BCs ({ne_bcs_fixed['loc']}): n_e(0) = {ne_bcs_fixed['ne_x0']:.4e} m^-3 "
-          f"({ne_bcs_fixed['ne_x0_source']}), dn_e/dx(psi_N = {ne_bcs_fixed['psi_N_bc']:.4f}) = "
-          f"{ne_bcs_fixed['dne_dx_bc']:.4e} m^-4 ({ne_bcs_fixed['dne_dx_bc_source']}){C_msg}")
+    print(f"Fixed n_e BCs (Neumann at {ne_bcs_fixed['loc']} boundary):"
+          f"\n  n_e(psi_N = 1)        = {ne_bcs_fixed['ne_x0']:.4e} m^-3 ({ne_bcs_fixed['ne_x0_source']})"
+          f"\n  dn_e/dx(psi_N = {ne_bcs_fixed['psi_N_bc']:.4f}) = {ne_bcs_fixed['dne_dx_bc']:.4e} m^-4 "
+          f"({ne_bcs_fixed['dne_dx_bc_source']}){C_msg}")
 
     state.setup_epednn(model=epednn_params['epednn_model'], epednn_model=epednn_model)
     print("One-time EPEDNN setup was successful.")
@@ -170,7 +173,7 @@ def ESCAPE_solve(
     pedestal_width = None
     betan = -1 # initialize to -1 to indicate that betan is not yet calculated
     psi_Te_in = np.asarray(state.psi_Te_eval, dtype=float).copy() # input T_e grid; the core keeps these points every iteration
-    n_Te_ped = int(sc_params.get('x_res', 200)) # pedestal T_e points = Saarelma-Connor solver resolution (200 is the 1D solvers' default)
+    n_Te_ped = int(sc_params.get('x_res', 40)) # pedestal T_e points = Saarelma-Connor solver resolution (40 is both solvers' default)
 
     # psi_N <-> x map
     psi_N_pres = np.asarray(state.psi_N_pres, dtype=float)
@@ -233,7 +236,7 @@ def ESCAPE_solve(
             sc_params['x_pwg'] = xp_clip
             state.x_pwg_used = xp_clip
 
-        res = state.solve_scmodel(**sc_params) # model and implementation are keys of sc_params
+        res = state.solve_scmodel(**sc_params) # model is a key of sc_params
         bcig.check_fixed_ne_bcs(state, ne_bcs_fixed, sc_model, ESCAPE_iter)
         x_sol, ne_sol = res['x'], res['ne']
         nFC_sol, nCX_sol = res['nFC'], res['nCX']
@@ -348,7 +351,6 @@ def ESCAPE_solve(
         sol['pedestal_height'] = float(pedestal_height)
         sol['pedestal_width'] = float(pedestal_width)
         sol['model'] = res['model']
-        sol['implementation'] = res['implementation']
         sol['diagnostics'] = res['diagnostics']
         sol['ne_bcs_fixed'] = dict(ne_bcs_fixed)
         if out_dir is not None:

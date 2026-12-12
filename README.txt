@@ -73,7 +73,6 @@ relative to its source files. Then import with, e.g.:
     from escape.ESCAPE.ESCAPE_solve import ESCAPE_solve
 
 Install separately when needed:
-- Firedrake 2026.4.1             - 3D model, or implementation='firedrake'
 - OpenFUSIONToolkit              - g-file loading in escape.helpers (or use the [oft] extra above;
                                    PyPI wheels exist for macOS arm64/x86_64 and Linux)
 - omfit-classes, uncertainties   - profile loading in escape.helpers
